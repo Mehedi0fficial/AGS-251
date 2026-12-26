@@ -1,0 +1,942 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Core Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSlug(slug) {
+      return slug is string && slug.size() >= 1 && slug.size() <= 80 && slug.matches('^[a-z0-9\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'irharaaya@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isTone(val) {
+      return val is string && val in ['blue', 'green', 'amber', 'purple', 'red'];
+    }
+
+    function isFileType(val) {
+      return val is string && val in ['PDF', 'PPTX', 'DOCX', 'LINK', 'IMG', 'VIDEO'];
+    }
+
+    function isStorageProvider(val) {
+      return val is string && val in ['inline', 'drive', 'link'];
+    }
+
+    function isOptString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptBool(data, key) {
+      return !(key in data) || data[key] is bool;
+    }
+
+    function isOptCourseId(data) {
+      return !('courseId' in data) || (data.courseId is string && data.courseId.size() <= 128 && (data.courseId.size() == 0 || isValidId(data.courseId)));
+    }
+
+    function isValidAttachmentList(data) {
+      return !('attachments' in data) || (
+        data.attachments is list
+        && data.attachments.size() <= 12
+        && (data.attachments.size() == 0 || data.attachments[0] is map)
+      );
+    }
+
+    // --- Validation Blueprints ---
+    function isValidAdminRecord(data, docId) {
+      return data.keys().hasAll(['uid'])
+        && data.keys().hasOnly(['uid', 'label', 'addedAt'])
+        && isValidId(data.uid)
+        && data.uid == docId
+        && isOptString(data, 'label', 120)
+        && isOptString(data, 'addedAt', 64);
+    }
+
+    function isValidHubSettings(s) {
+      return s is map
+        && s.keys().hasAll(['brandLine1', 'brandLine2', 'fontFamily', 'accentColor', 'density', 'avatarInitial', 'quickTipText'])
+        && s.keys().hasOnly([
+          'brandLine1', 'brandLine2', 'welcomeHeadingLine1', 'welcomeHeadingLine2',
+          'welcomeSubtitle', 'showWelcomeBanner', 'showQuickAccess', 'showFeaturedResources',
+          'allowStudentContributions', 'allowStudentComments', 'footerText',
+          'logoUrl', 'bannerImageUrl', 'fontFamily', 'accentColor', 'density',
+          'themeMode', 'uiStyle', 'uiScale', 'textScale', 'avatarInitial', 'quickTipText',
+          'driveFolderId', 'driveFolderName', 'studentUploadEndpoint', 'maxDriveFileMb',
+          'glassOpacity', 'glassBlur', 'glassBorderStrength', 'ambientGlow',
+          'cardRadius', 'allowStudentDirectNotices', 'defaultNoticeView', 'showCourseCodeOnNotices',
+          'showRecentlyViewed', 'recentlyViewedTitle', 'recentlyViewedPosition',
+          'trashRetentionDays', 'storageLimitMb', 'customTabs'
+        ])
+        && s.brandLine1 is string && s.brandLine1.size() <= 80
+        && s.brandLine2 is string && s.brandLine2.size() <= 80
+        && s.fontFamily is string && s.fontFamily.size() <= 40
+        && s.accentColor is string && s.accentColor.size() <= 30
+        && s.density is string && s.density in ['airy', 'compact']
+        && s.avatarInitial is string && s.avatarInitial.size() <= 4
+        && s.quickTipText is string && s.quickTipText.size() <= 500
+        && isOptString(s, 'logoUrl', 1000)
+        && isOptString(s, 'bannerImageUrl', 1000)
+        && isOptString(s, 'welcomeHeadingLine1', 120)
+        && isOptString(s, 'welcomeHeadingLine2', 120)
+        && isOptString(s, 'welcomeSubtitle', 300)
+        && isOptString(s, 'footerText', 240)
+        && isOptString(s, 'driveFolderId', 160)
+        && isOptString(s, 'driveFolderName', 120)
+        && isOptString(s, 'studentUploadEndpoint', 500)
+        && isOptString(s, 'recentlyViewedTitle', 60)
+        && isOptBool(s, 'showWelcomeBanner')
+        && isOptBool(s, 'showQuickAccess')
+        && isOptBool(s, 'showFeaturedResources')
+        && isOptBool(s, 'allowStudentContributions')
+        && isOptBool(s, 'allowStudentComments')
+        && isOptBool(s, 'allowStudentDirectNotices')
+        && isOptBool(s, 'showCourseCodeOnNotices')
+        && isOptBool(s, 'showRecentlyViewed')
+        && (!('themeMode' in s) || s.themeMode in ['light', 'dark', 'system'])
+        && (!('recentlyViewedPosition' in s) || s.recentlyViewedPosition in ['top', 'middle', 'bottom'])
+        && (!('uiStyle' in s) || s.uiStyle in ['google', 'apple', 'minimal', 'soft'])
+        && (!('uiScale' in s) || (s.uiScale is number && s.uiScale >= 70 && s.uiScale <= 125))
+        && (!('textScale' in s) || (s.textScale is number && s.textScale >= 80 && s.textScale <= 140))
+        && (!('maxDriveFileMb' in s) || (s.maxDriveFileMb is number && s.maxDriveFileMb >= 5 && s.maxDriveFileMb <= 500))
+        && (!('trashRetentionDays' in s) || (s.trashRetentionDays is number && s.trashRetentionDays >= 1 && s.trashRetentionDays <= 365))
+        && (!('storageLimitMb' in s) || (s.storageLimitMb is number && s.storageLimitMb >= 100 && s.storageLimitMb <= 2000000))
+        && (!('glassOpacity' in s) || (s.glassOpacity is number && s.glassOpacity >= 40 && s.glassOpacity <= 100))
+        && (!('glassBlur' in s) || (s.glassBlur is number && s.glassBlur >= 0 && s.glassBlur <= 36))
+        && (!('glassBorderStrength' in s) || (s.glassBorderStrength is number && s.glassBorderStrength >= 0 && s.glassBorderStrength <= 100))
+        && (!('ambientGlow' in s) || (s.ambientGlow is number && s.ambientGlow >= 0 && s.ambientGlow <= 100))
+        && (!('cardRadius' in s) || s.cardRadius in ['sharp', 'rounded', 'pill'])
+        && (!('defaultNoticeView' in s) || s.defaultNoticeView in ['list', 'timeline'])
+        && (!('customTabs' in s) || (s.customTabs is map && s.customTabs.size() <= 40));
+    }
+
+    function isValidHubMeta(data) {
+      return data.keys().hasAll(['currentSemesterId', 'seeded', 'settings'])
+        && data.keys().hasOnly(['currentSemesterId', 'seeded', 'version', 'settings', 'updatedAt'])
+        && isValidId(data.currentSemesterId)
+        && data.seeded is bool
+        && (!('version' in data) || data.version is int)
+        && isValidHubSettings(data.settings)
+        && isOptString(data, 'updatedAt', 64);
+    }
+
+    function isValidSemester(data, docId) {
+      return data.keys().hasAll(['id', 'name', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'name', 'status', 'createdAt', 'order'])
+        && isValidId(data.id)
+        && data.id == docId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.status is string && data.status in ['active', 'archived']
+        && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64
+        && (!('order' in data) || (data.order is number && data.order >= 0 && data.order <= 9999));
+    }
+
+    function isValidCourse(data, docId) {
+      return data.keys().hasAll(['id', 'semesterId', 'name', 'code', 'shortLabel', 'tone', 'instructor', 'credits', 'description'])
+        && data.keys().hasOnly(['id', 'semesterId', 'name', 'code', 'shortLabel', 'tone', 'instructor', 'credits', 'description', 'order'])
+        && isValidId(data.id)
+        && data.id == docId
+        && isValidId(data.semesterId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.code is string && data.code.size() >= 1 && data.code.size() <= 40
+        && data.shortLabel is string && data.shortLabel.size() >= 1 && data.shortLabel.size() <= 60
+        && isTone(data.tone)
+        && data.instructor is string && data.instructor.size() <= 120
+        && data.credits is number && data.credits >= 0 && data.credits <= 20
+        && data.description is string && data.description.size() <= 1500
+        && (!('order' in data) || (data.order is number && data.order >= 0 && data.order <= 9999));
+    }
+
+    function isValidNotice(data, docId) {
+      return data.keys().hasAll(['id', 'semesterId', 'title', 'body', 'scope', 'badgeLabel', 'tone', 'sourceLabel', 'publishedAt', 'archived'])
+        && data.keys().hasOnly([
+          'id', 'semesterId', 'title', 'body', 'scope', 'courseId', 'badgeLabel', 'tone',
+          'sourceLabel', 'publishedAt', 'expiresAt', 'deadlineAt',
+          'categoryTrack', 'universal', 'completed', 'completedAt', 'completedBy',
+          'archived', 'archivedAt', 'archivedReason', 'pinned', 'attachments',
+          'authorUid', 'authorName', 'studentId', 'updatedAt',
+          'deleted', 'deletedAt', 'deletedByUid', 'deletedByName'
+        ])
+        && isValidId(data.id)
+        && data.id == docId
+        && isValidId(data.semesterId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 5000
+        && data.scope is string && data.scope in ['general', 'course']
+        && isOptCourseId(data)
+        && data.badgeLabel is string && data.badgeLabel.size() >= 1 && data.badgeLabel.size() <= 60
+        && isTone(data.tone)
+        && data.sourceLabel is string && data.sourceLabel.size() >= 1 && data.sourceLabel.size() <= 80
+        && data.publishedAt is string && data.publishedAt.size() >= 1 && data.publishedAt.size() <= 64
+        && isOptString(data, 'expiresAt', 64)
+        && isOptString(data, 'deadlineAt', 64)
+        && (!('categoryTrack' in data) || (data.categoryTrack is string && data.categoryTrack in ['theories', 'practical', 'general']))
+        && isOptBool(data, 'universal')
+        && isOptBool(data, 'completed')
+        && isOptString(data, 'completedAt', 64)
+        && isOptString(data, 'completedBy', 80)
+        && data.archived is bool
+        && isOptString(data, 'archivedAt', 64)
+        && (!('archivedReason' in data) || (data.archivedReason is string && data.archivedReason in ['expired', 'manual']))
+        && isOptBool(data, 'pinned')
+        && isValidAttachmentList(data)
+        && isOptString(data, 'authorUid', 128)
+        && isOptString(data, 'authorName', 80)
+        && isOptString(data, 'studentId', 40)
+        && isOptString(data, 'updatedAt', 64)
+        && isOptBool(data, 'deleted')
+        && isOptString(data, 'deletedAt', 64)
+        && isOptString(data, 'deletedByUid', 128)
+        && isOptString(data, 'deletedByName', 80);
+    }
+
+    function isValidResource(data, docId) {
+      return data.keys().hasAll(['id', 'semesterId', 'title', 'description', 'fileType', 'sizeLabel', 'url', 'uploadedBy', 'uploadedAt'])
+        && data.keys().hasOnly([
+          'id', 'semesterId', 'courseId', 'title', 'description', 'fileType', 'sizeLabel',
+          'sizeBytes', 'fileHash', 'downloadCount', 'storageAccountId', 'storageAccountEmail', 'folderName',
+          'url', 'downloadUrl', 'driveFileId', 'storageProvider',
+          'dataContent', 'fileName', 'mimeType', 'uploadedBy', 'uploadedAt', 'featured',
+          'frequent', 'quickShare', 'expiresAt', 'deleted', 'deletedAt', 'deletedByUid', 'deletedByName'
+        ])
+        && isValidId(data.id)
+        && data.id == docId
+        && isValidId(data.semesterId)
+        && isOptCourseId(data)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.description is string && data.description.size() <= 2000
+        && isFileType(data.fileType)
+        && data.sizeLabel is string && data.sizeLabel.size() >= 1 && data.sizeLabel.size() <= 40
+        && (!('sizeBytes' in data) || (data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 50000000000))
+        && isOptString(data, 'fileHash', 128)
+        && (!('downloadCount' in data) || (data.downloadCount is number && data.downloadCount >= 0 && data.downloadCount <= 10000000))
+        && isOptString(data, 'storageAccountId', 128)
+        && isOptString(data, 'storageAccountEmail', 160)
+        && isOptString(data, 'folderName', 120)
+        && data.url is string && data.url.size() <= 1000
+        && isOptString(data, 'downloadUrl', 1000)
+        && isOptString(data, 'driveFileId', 160)
+        && (!('storageProvider' in data) || isStorageProvider(data.storageProvider))
+        && isOptString(data, 'dataContent', 650000)
+        && isOptString(data, 'fileName', 200)
+        && isOptString(data, 'mimeType', 120)
+        && data.uploadedBy is string && data.uploadedBy.size() >= 1 && data.uploadedBy.size() <= 100
+        && data.uploadedAt is string && data.uploadedAt.size() >= 1 && data.uploadedAt.size() <= 64
+        && isOptBool(data, 'featured')
+        && isOptBool(data, 'frequent')
+        && isOptBool(data, 'quickShare')
+        && isOptString(data, 'expiresAt', 64)
+        && isOptBool(data, 'deleted')
+        && isOptString(data, 'deletedAt', 64)
+        && isOptString(data, 'deletedByUid', 128)
+        && isOptString(data, 'deletedByName', 80);
+    }
+
+    function isValidTip(data, docId) {
+      return data.keys().hasAll(['id', 'semesterId', 'title', 'summary', 'content', 'category', 'tone', 'author', 'createdAt'])
+        && data.keys().hasOnly(['id', 'semesterId', 'courseId', 'title', 'summary', 'content', 'category', 'tone', 'author', 'createdAt'])
+        && isValidId(data.id)
+        && data.id == docId
+        && isValidId(data.semesterId)
+        && isOptCourseId(data)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 500
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 6000
+        && data.category is string && data.category in ['Study Tip', 'Lab Guide', 'Exam Prep', 'Sudden Tutorial']
+        && isTone(data.tone)
+        && data.author is string && data.author.size() >= 1 && data.author.size() <= 100
+        && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64;
+    }
+
+    function isValidLink(data, docId) {
+      return data.keys().hasAll(['id', 'name', 'url', 'category', 'tone', 'iconKey'])
+        && data.keys().hasOnly(['id', 'name', 'url', 'category', 'tone', 'iconKey', 'courseId', 'description', 'showOnHome'])
+        && isValidId(data.id)
+        && data.id == docId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.url is string && data.url.size() >= 1 && data.url.size() <= 1000
+        && data.category is string && data.category in ['University', 'Research', 'Government', 'Community']
+        && isTone(data.tone)
+        && data.iconKey is string && data.iconKey in ['globe', 'graduation', 'book', 'search', 'users', 'sprout', 'flask', 'landmark', 'file', 'compass']
+        && isOptCourseId(data)
+        && isOptString(data, 'description', 500)
+        && isOptBool(data, 'showOnHome');
+    }
+
+    function isValidCustomPage(data, docId) {
+      return data.keys().hasAll(['id', 'slug', 'title', 'body', 'category', 'iconKey', 'tone', 'showInNav', 'published', 'order', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'slug', 'title', 'subtitle', 'body', 'category', 'iconKey', 'tone',
+          'showInNav', 'published', 'order', 'attachments', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == docId
+        && isValidSlug(data.slug)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && isOptString(data, 'subtitle', 300)
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 12000
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 60
+        && data.iconKey is string && data.iconKey in ['file', 'book', 'compass', 'globe', 'graduation', 'sprout', 'flask', 'landmark', 'users', 'megaphone', 'calendar']
+        && isTone(data.tone)
+        && data.showInNav is bool
+        && data.published is bool
+        && data.order is number && data.order >= 0 && data.order <= 999
+        && isValidAttachmentList(data)
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 100
+        && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64;
+    }
+
+    function isValidComment(data, docId) {
+      return data.keys().hasAll(['id', 'targetType', 'targetId', 'author', 'authorUid', 'role', 'text', 'createdAt'])
+        && data.keys().hasOnly(['id', 'targetType', 'targetId', 'author', 'studentId', 'authorUid', 'role', 'text', 'createdAt'])
+        && isValidId(data.id)
+        && data.id == docId
+        && data.targetType is string && data.targetType in ['notice', 'resource', 'tip', 'page']
+        && isValidId(data.targetId)
+        && data.author is string && data.author.size() >= 1 && data.author.size() <= 80
+        && isOptString(data, 'studentId', 40)
+        && data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128
+        && data.role is string && data.role in ['admin', 'student']
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 2000
+        && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64;
+    }
+
+    function commentTargetExists(data) {
+      return (data.targetType == 'notice' && exists(/databases/$(database)/documents/notices/$(data.targetId)))
+        || (data.targetType == 'resource' && exists(/databases/$(database)/documents/resources/$(data.targetId)))
+        || (data.targetType == 'tip' && exists(/databases/$(database)/documents/tips/$(data.targetId)))
+        || (data.targetType == 'page' && exists(/databases/$(database)/documents/pages/$(data.targetId)));
+    }
+
+    function isValidReview(data, docId) {
+      return data.keys().hasAll(['id', 'kind', 'entityType', 'title', 'summary', 'submittedBy', 'submittedByUid', 'submittedAt', 'status', 'payload'])
+        && data.keys().hasOnly(['id', 'kind', 'entityType', 'targetId', 'title', 'summary', 'submittedBy', 'studentId', 'submittedByUid', 'submittedAt', 'status', 'payload'])
+        && isValidId(data.id)
+        && data.id == docId
+        && data.kind is string && data.kind in ['contribution', 'edit_request']
+        && data.entityType is string && data.entityType in ['notice', 'resource', 'tip', 'link', 'page']
+        && (!('targetId' in data) || (data.targetId is string && data.targetId.size() <= 128))
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 1000
+        && data.submittedBy is string && data.submittedBy.size() >= 1 && data.submittedBy.size() <= 80
+        && isOptString(data, 'studentId', 40)
+        && data.submittedByUid is string && data.submittedByUid.size() >= 1 && data.submittedByUid.size() <= 128
+        && data.submittedAt is string && data.submittedAt.size() >= 1 && data.submittedAt.size() <= 64
+        && data.status is string && data.status in ['pending', 'approved', 'declined']
+        && data.payload is map
+        && data.payload.size() <= 20;
+    }
+
+    function isValidHubItem(data, docId) {
+      return data.keys().hasAll(['id', 'kind', 'semesterId', 'title', 'description', 'fileType', 'sizeLabel', 'url', 'uploaderName', 'uploaderUid', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'kind', 'semesterId', 'courseId', 'title', 'description', 'fileType', 'sizeLabel',
+          'sizeBytes', 'fileHash', 'downloadCount', 'storageAccountId', 'storageAccountEmail', 'folderName',
+          'url', 'downloadUrl', 'driveFileId', 'thumbnailUrl', 'storageProvider',
+          'dataContent', 'fileName', 'mimeType', 'examType', 'examYear', 'eventName', 'recordedDate',
+          'designation', 'department', 'email', 'phone', 'officeRoom', 'officeHours',
+          'uploaderName', 'uploaderEmail', 'uploaderUid', 'studentId', 'createdAt', 'expiresAt',
+          'deleted', 'deletedAt', 'deletedByUid', 'deletedByName'
+        ])
+        && isValidId(data.id)
+        && data.id == docId
+        && data.kind is string && data.kind in ['note', 'suggestion', 'question', 'recording', 'docbox', 'photo', 'teacher']
+        && isValidId(data.semesterId)
+        && isOptCourseId(data)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.description is string && data.description.size() <= 2000
+        && isFileType(data.fileType)
+        && data.sizeLabel is string && data.sizeLabel.size() >= 1 && data.sizeLabel.size() <= 40
+        && (!('sizeBytes' in data) || (data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 50000000000))
+        && isOptString(data, 'fileHash', 128)
+        && (!('downloadCount' in data) || (data.downloadCount is number && data.downloadCount >= 0 && data.downloadCount <= 10000000))
+        && isOptString(data, 'storageAccountId', 128)
+        && isOptString(data, 'storageAccountEmail', 160)
+        && isOptString(data, 'folderName', 120)
+        && data.url is string && data.url.size() <= 1000
+        && isOptString(data, 'downloadUrl', 1000)
+        && isOptString(data, 'driveFileId', 160)
+        && isOptString(data, 'thumbnailUrl', 1000)
+        && (!('storageProvider' in data) || isStorageProvider(data.storageProvider))
+        && isOptString(data, 'dataContent', 650000)
+        && isOptString(data, 'fileName', 200)
+        && isOptString(data, 'mimeType', 120)
+        && (!('examType' in data) || (data.examType is string && data.examType in ['Midterm', 'Final', 'Quiz', 'Lab Exam', 'Other']))
+        && isOptString(data, 'examYear', 16)
+        && isOptString(data, 'eventName', 120)
+        && isOptString(data, 'recordedDate', 32)
+        && isOptString(data, 'designation', 120)
+        && isOptString(data, 'department', 120)
+        && isOptString(data, 'email', 160)
+        && isOptString(data, 'phone', 40)
+        && isOptString(data, 'officeRoom', 80)
+        && isOptString(data, 'officeHours', 120)
+        && data.uploaderName is string && data.uploaderName.size() >= 1 && data.uploaderName.size() <= 100
+        && isOptString(data, 'uploaderEmail', 160)
+        && data.uploaderUid is string && data.uploaderUid.size() >= 1 && data.uploaderUid.size() <= 128
+        && isOptString(data, 'studentId', 40)
+        && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64
+        && isOptString(data, 'expiresAt', 64)
+        && isOptBool(data, 'deleted')
+        && isOptString(data, 'deletedAt', 64)
+        && isOptString(data, 'deletedByUid', 128)
+        && isOptString(data, 'deletedByName', 80);
+    }
+
+    function isValidChatMessage(data, docId) {
+      return data.keys().hasAll(['id', 'text', 'senderUid', 'senderName', 'senderRole', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'text', 'senderUid', 'senderName', 'senderEmail', 'senderRole',
+          'replyToId', 'replyToText', 'replyToSender', 'reactions', 'pinned', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.id == docId
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 2000
+        && data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80
+        && isOptString(data, 'senderEmail', 160)
+        && data.senderRole is string && data.senderRole in ['admin', 'student']
+        && isOptString(data, 'replyToId', 128)
+        && isOptString(data, 'replyToText', 200)
+        && isOptString(data, 'replyToSender', 80)
+        && (!('reactions' in data) || (data.reactions is map && data.reactions.size() <= 20))
+        && isOptBool(data, 'pinned')
+        && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64;
+    }
+
+    function isValidChatTyping(data, docId) {
+      return data.keys().hasAll(['uid', 'displayName', 'updatedAtMs'])
+        && data.keys().hasOnly(['uid', 'displayName', 'updatedAtMs'])
+        && isValidId(data.uid)
+        && data.uid == docId
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.updatedAtMs is number && data.updatedAtMs >= 0;
+    }
+
+    function isValidCalendarEvent(data, docId) {
+      return data.keys().hasAll(['id', 'title', 'category', 'startAt', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'title', 'description', 'category', 'startAt', 'endAt',
+          'allDay', 'courseId', 'location', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == docId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && isOptString(data, 'description', 2000)
+        && data.category is string && data.category in ['exam', 'deadline', 'class', 'registration', 'holiday', 'activity', 'other']
+        && data.startAt is string && data.startAt.size() >= 1 && data.startAt.size() <= 64
+        && isOptString(data, 'endAt', 64)
+        && isOptBool(data, 'allDay')
+        && isOptCourseId(data)
+        && isOptString(data, 'location', 160)
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 100
+        && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64
+        && isOptString(data, 'updatedAt', 64);
+    }
+
+    function isValidStorageAccount(data, docId) {
+      return data.keys().hasAll(['id', 'email', 'label', 'folderName', 'quotaTotalBytes', 'quotaUsedBytes', 'isDefault', 'assignedCategories', 'status', 'connectedAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'email', 'label', 'folderName', 'folderId',
+          'quotaTotalBytes', 'quotaUsedBytes', 'isDefault', 'assignedCategories',
+          'status', 'connectedAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == docId
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 100
+        && data.folderName is string && data.folderName.size() >= 1 && data.folderName.size() <= 120
+        && isOptString(data, 'folderId', 160)
+        && data.quotaTotalBytes is number && data.quotaTotalBytes >= 0
+        && data.quotaUsedBytes is number && data.quotaUsedBytes >= 0
+        && data.isDefault is bool
+        && data.assignedCategories is list && data.assignedCategories.size() <= 10
+        && data.status is string && data.status in ['connected', 'disconnected', 'quota_warning']
+        && data.connectedAt is string && data.connectedAt.size() >= 1 && data.connectedAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64;
+    }
+
+    function isValidActivityLog(data, docId) {
+      return data.keys().hasAll(['id', 'actorUid', 'actorName', 'actorRole', 'action', 'category', 'targetTitle', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'actorUid', 'actorName', 'actorRole', 'action', 'category',
+          'targetTitle', 'targetId', 'details', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.id == docId
+        && data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100
+        && data.actorRole is string && data.actorRole in ['admin', 'student', 'guest']
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 100
+        && data.category is string && data.category in [
+          'notice', 'resource', 'file', 'folder', 'course', 'semester',
+          'storage', 'settings', 'trash', 'chat', 'calendar', 'notification'
+        ]
+        && data.targetTitle is string && data.targetTitle.size() >= 1 && data.targetTitle.size() <= 200
+        && isOptString(data, 'targetId', 128)
+        && isOptString(data, 'details', 500)
+        && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64;
+    }
+
+    function isValidPushDevice(data, docId) {
+      return data.keys().hasAll(['id', 'permission', 'enabled', 'subscribedAt', 'lastSeenAt'])
+        && data.keys().hasOnly(['id', 'uid', 'label', 'permission', 'enabled', 'userAgent', 'subscribedAt', 'lastSeenAt'])
+        && isValidId(data.id)
+        && data.id == docId
+        && isOptString(data, 'uid', 128)
+        && isOptString(data, 'label', 120)
+        && data.permission is string && data.permission in ['granted', 'denied', 'default']
+        && data.enabled is bool
+        && isOptString(data, 'userAgent', 200)
+        && data.subscribedAt is string && data.subscribedAt.size() >= 1 && data.subscribedAt.size() <= 64
+        && data.lastSeenAt is string && data.lastSeenAt.size() >= 1 && data.lastSeenAt.size() <= 64;
+    }
+
+    function isValidPushNotification(data, docId) {
+      return data.keys().hasAll(['id', 'title', 'message', 'sentBy', 'sentAt'])
+        && data.keys().hasOnly(['id', 'title', 'message', 'linkHash', 'sentBy', 'sentAt'])
+        && isValidId(data.id)
+        && data.id == docId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 600
+        && isOptString(data, 'linkHash', 200)
+        && data.sentBy is string && data.sentBy.size() >= 1 && data.sentBy.size() <= 100
+        && data.sentAt is string && data.sentAt.size() >= 1 && data.sentAt.size() <= 64;
+    }
+
+    function isValidUserPrefs(data, docId) {
+      return data.keys().hasAll(['uid', 'recentlyViewed', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'recentlyViewed', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == docId
+        && data.recentlyViewed is list && data.recentlyViewed.size() <= 30
+        && data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64;
+    }
+
+    function isValidOnlinePresence(data, docId) {
+      return data.keys().hasAll(['id', 'displayName', 'role', 'activeTab', 'lastSeenMs'])
+        && data.keys().hasOnly(['id', 'displayName', 'email', 'role', 'activeTab', 'lastSeenMs'])
+        && isValidId(data.id)
+        && data.id == docId
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && isOptString(data, 'email', 160)
+        && data.role is string && data.role in ['admin', 'student', 'guest']
+        && data.activeTab is string && data.activeTab.size() >= 1 && data.activeTab.size() <= 40
+        && data.lastSeenMs is number && data.lastSeenMs >= 0;
+    }
+
+    // --- Collection Rules ---
+
+    // Trusted Admin Registry
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && isVerified() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isValidAdminRecord(incoming(), userId) && isAdmin();
+      allow update: if isValidId(userId) && isValidAdminRecord(incoming(), userId) && isAdmin()
+        && incoming().uid == existing().uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'addedAt']);
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // Global Hub Settings & Seed Marker (Direct save requested by user for settings & custom tabs regardless of login)
+    match /meta/{docId} {
+      allow get: if isValidId(docId) && docId == 'hub';
+      allow create: if isValidId(docId) && docId == 'hub' && isValidHubMeta(incoming());
+      allow update: if isValidId(docId) && docId == 'hub' && isValidHubMeta(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['currentSemesterId', 'seeded', 'version', 'settings', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // Semesters (Public read; direct create/update/delete/reorder/archive requested by user)
+    match /semesters/{semesterId} {
+      allow get: if isValidId(semesterId);
+      allow list: if true;
+      allow create: if isValidId(semesterId) && isValidSemester(incoming(), semesterId);
+      allow update: if isValidId(semesterId) && isValidSemester(incoming(), semesterId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'status', 'order']);
+      allow delete: if isValidId(semesterId);
+    }
+
+    // Courses (Public read; direct create/update/delete/reorder requested by user for cross-tab sync)
+    match /courses/{courseId} {
+      allow get: if isValidId(courseId);
+      allow list: if true;
+      allow create: if isValidId(courseId) && isValidCourse(incoming(), courseId);
+      allow update: if isValidId(courseId) && isValidCourse(incoming(), courseId)
+        && incoming().id == existing().id
+        && incoming().diff(existing()).affectedKeys().hasOnly(['semesterId', 'name', 'code', 'shortLabel', 'tone', 'instructor', 'credits', 'description', 'order']);
+      allow delete: if isValidId(courseId);
+    }
+
+    // Notices (Public read; verified logged-in students & Admin can create, edit, complete, and soft-delete to Admin Trashbox; pin/archive/restore/hard-delete Admin-only)
+    match /notices/{noticeId} {
+      allow get: if isValidId(noticeId);
+      allow list: if true;
+      allow create: if isValidId(noticeId)
+        && isVerified()
+        && isValidNotice(incoming(), noticeId)
+        && (
+          isAdmin()
+          || (
+            (!('deleted' in incoming()) || incoming().deleted == false)
+            && incoming().archived == false
+            && (!('pinned' in incoming()) || incoming().pinned == false)
+            && ('authorUid' in incoming() && incoming().authorUid == request.auth.uid)
+          )
+        );
+      allow update: if isValidId(noticeId)
+        && isVerified()
+        && isValidNotice(incoming(), noticeId)
+        && incoming().id == existing().id
+        && incoming().publishedAt == existing().publishedAt
+        && (
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'semesterId', 'title', 'body', 'scope', 'courseId', 'badgeLabel', 'tone',
+              'sourceLabel', 'expiresAt', 'deadlineAt',
+              'categoryTrack', 'universal', 'completed', 'completedAt', 'completedBy',
+              'archived', 'archivedAt', 'archivedReason',
+              'pinned', 'attachments', 'updatedAt',
+              'deleted', 'deletedAt', 'deletedByUid', 'deletedByName'
+            ])
+          )
+          || (
+            (!('deleted' in existing()) || existing().deleted != true)
+            && (!('pinned' in incoming()) || (!('pinned' in existing()) && incoming().pinned == false) || ('pinned' in existing() && incoming().pinned == existing().pinned))
+            && (!('deleted' in incoming()) || incoming().deleted != true || (('deletedByUid' in incoming()) && incoming().deletedByUid == request.auth.uid))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'semesterId', 'title', 'body', 'scope', 'courseId', 'badgeLabel', 'tone',
+              'sourceLabel', 'expiresAt', 'deadlineAt',
+              'categoryTrack', 'universal', 'completed', 'completedAt', 'completedBy',
+              'attachments', 'updatedAt',
+              'deleted', 'deletedAt', 'deletedByUid', 'deletedByName'
+            ])
+          )
+        );
+      allow delete: if isValidId(noticeId) && isAdmin();
+    }
+
+    // Resources (Public read; live create/update/soft-delete and +1 downloadCount for anyone; permanent delete Admin-only)
+    match /resources/{resourceId} {
+      allow get: if isValidId(resourceId);
+      allow list: if true;
+      allow create: if isValidId(resourceId)
+        && isValidResource(incoming(), resourceId)
+        && (
+          isAdmin()
+          || (!('deleted' in incoming()) || incoming().deleted == false)
+        );
+      allow update: if isValidId(resourceId)
+        && isValidResource(incoming(), resourceId)
+        && incoming().id == existing().id
+        && incoming().uploadedAt == existing().uploadedAt
+        && (
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'semesterId', 'courseId', 'title', 'description', 'fileType', 'sizeLabel',
+              'sizeBytes', 'fileHash', 'downloadCount', 'storageAccountId', 'storageAccountEmail', 'folderName',
+              'url', 'downloadUrl', 'driveFileId', 'storageProvider',
+              'dataContent', 'fileName', 'mimeType', 'uploadedBy', 'featured',
+              'frequent', 'quickShare', 'expiresAt', 'deleted', 'deletedAt', 'deletedByUid', 'deletedByName'
+            ])
+          )
+          || (
+            (!('deleted' in existing()) || existing().deleted != true)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'semesterId', 'courseId', 'title', 'description', 'fileType', 'sizeLabel',
+              'sizeBytes', 'fileHash', 'storageAccountId', 'storageAccountEmail', 'folderName',
+              'url', 'downloadUrl', 'driveFileId', 'storageProvider',
+              'dataContent', 'fileName', 'mimeType', 'uploadedBy', 'featured',
+              'frequent', 'quickShare', 'expiresAt', 'deleted', 'deletedAt', 'deletedByUid', 'deletedByName'
+            ])
+          )
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['downloadCount'])
+            && incoming().downloadCount is number
+            && (
+              (!('downloadCount' in existing()) && incoming().downloadCount == 1)
+              || ('downloadCount' in existing() && incoming().downloadCount == existing().downloadCount + 1)
+            )
+          )
+        );
+      allow delete: if isValidId(resourceId) && isAdmin();
+    }
+
+    // Tips & Guides (Public read; live create/update for anyone; permanent delete Admin-only)
+    match /tips/{tipId} {
+      allow get: if isValidId(tipId);
+      allow list: if true;
+      allow create: if isValidId(tipId) && isValidTip(incoming(), tipId);
+      allow update: if isValidId(tipId) && isValidTip(incoming(), tipId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'semesterId', 'courseId', 'title', 'summary', 'content', 'category', 'tone', 'author'
+        ]);
+      allow delete: if isValidId(tipId) && isAdmin();
+    }
+
+    // Useful Links (Public read; live create/update for anyone; delete Admin-only)
+    match /links/{linkId} {
+      allow get: if isValidId(linkId);
+      allow list: if true;
+      allow create: if isValidId(linkId) && isValidLink(incoming(), linkId);
+      allow update: if isValidId(linkId) && isValidLink(incoming(), linkId)
+        && incoming().id == existing().id
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'url', 'category', 'tone', 'iconKey', 'courseId', 'description', 'showOnHome'
+        ]);
+      allow delete: if isValidId(linkId) && isAdmin();
+    }
+
+    // Custom Pages (Published public read; drafts and all writes Admin-only)
+    match /pages/{pageId} {
+      allow get: if isValidId(pageId) && (resource.data.published == true || isAdmin());
+      allow list: if resource.data.published == true || isAdmin();
+      allow create: if isValidId(pageId) && isValidCustomPage(incoming(), pageId) && isAdmin();
+      allow update: if isValidId(pageId) && isValidCustomPage(incoming(), pageId) && isAdmin()
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'slug', 'title', 'subtitle', 'body', 'category', 'iconKey', 'tone',
+          'showInNav', 'published', 'order', 'attachments', 'createdBy', 'updatedAt'
+        ]);
+      allow delete: if isValidId(pageId) && isAdmin();
+    }
+
+    // Comments (Public read; signed-in or no-login guest create with strict bounds; owner or admin delete)
+    match /comments/{commentId} {
+      allow get: if isValidId(commentId);
+      allow list: if true;
+      allow create: if isValidId(commentId)
+        && isValidComment(incoming(), commentId)
+        && commentTargetExists(incoming())
+        && (
+          (request.auth == null && incoming().authorUid == 'guest' && incoming().role == 'student')
+          || (isVerified() && incoming().authorUid == request.auth.uid && (incoming().role == 'student' || isAdmin()))
+        );
+      allow update: if false;
+      allow delete: if isValidId(commentId) && isVerified() && (existing().authorUid == request.auth.uid || isAdmin());
+    }
+
+    // Reviews / Approval Queue (No-login student submit strictly as pending; Admin reads/moderates all)
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId) && isVerified() && (existing().submittedByUid == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.submittedByUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(reviewId)
+        && isValidReview(incoming(), reviewId)
+        && (
+          (request.auth == null && incoming().submittedByUid == 'guest' && incoming().status == 'pending')
+          || (isVerified() && incoming().submittedByUid == request.auth.uid && incoming().status == 'pending')
+          || isAdmin()
+        );
+      allow update: if isValidId(reviewId)
+        && isValidReview(incoming(), reviewId)
+        && isAdmin()
+        && incoming().id == existing().id
+        && incoming().submittedByUid == existing().submittedByUid
+        && incoming().submittedAt == existing().submittedAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'title', 'summary', 'payload']);
+      allow delete: if isValidId(reviewId) && isAdmin();
+    }
+
+    // Community Hub Items (notes, suggestions, question bank, recordings, docbox, event photos, teachers)
+    match /hubItems/{itemId} {
+      allow get: if isValidId(itemId);
+      allow list: if true;
+      allow create: if isValidId(itemId)
+        && isValidHubItem(incoming(), itemId)
+        && (
+          isAdmin()
+          || (!('deleted' in incoming()) || incoming().deleted == false)
+        );
+      allow update: if isValidId(itemId)
+        && isValidHubItem(incoming(), itemId)
+        && incoming().id == existing().id
+        && incoming().kind == existing().kind
+        && incoming().uploaderUid == existing().uploaderUid
+        && incoming().createdAt == existing().createdAt
+        && (
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'semesterId', 'courseId', 'title', 'description', 'fileType', 'sizeLabel',
+              'sizeBytes', 'fileHash', 'downloadCount', 'storageAccountId', 'storageAccountEmail', 'folderName',
+              'url', 'downloadUrl', 'driveFileId', 'thumbnailUrl', 'storageProvider',
+              'dataContent', 'fileName', 'mimeType', 'examType', 'examYear', 'eventName', 'recordedDate',
+              'designation', 'department', 'email', 'phone', 'officeRoom', 'officeHours',
+              'uploaderName', 'uploaderEmail', 'studentId', 'expiresAt',
+              'deleted', 'deletedAt', 'deletedByUid', 'deletedByName'
+            ])
+          )
+          || (
+            (!('deleted' in existing()) || existing().deleted != true)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'semesterId', 'courseId', 'title', 'description', 'fileType', 'sizeLabel',
+              'sizeBytes', 'fileHash', 'storageAccountId', 'storageAccountEmail', 'folderName',
+              'url', 'downloadUrl', 'driveFileId', 'thumbnailUrl', 'storageProvider',
+              'dataContent', 'fileName', 'mimeType', 'examType', 'examYear', 'eventName', 'recordedDate',
+              'designation', 'department', 'email', 'phone', 'officeRoom', 'officeHours',
+              'uploaderName', 'uploaderEmail', 'studentId', 'expiresAt',
+              'deleted', 'deletedAt', 'deletedByUid', 'deletedByName'
+            ])
+          )
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['downloadCount'])
+            && incoming().downloadCount is number
+            && (
+              (!('downloadCount' in existing()) && incoming().downloadCount == 1)
+              || ('downloadCount' in existing() && incoming().downloadCount == existing().downloadCount + 1)
+            )
+          )
+        );
+      allow delete: if isValidId(itemId) && (
+        isAdmin()
+        || existing().kind == 'docbox'
+        || (isVerified() && existing().uploaderUid == request.auth.uid)
+      );
+    }
+
+    // Group Chat Messages (Strictly logged-in verified users can access, send, react; only Admin can delete all/pin)
+    match /chatMessages/{msgId} {
+      allow get: if isValidId(msgId) && isVerified();
+      allow list: if isVerified();
+      allow create: if isValidId(msgId)
+        && isValidChatMessage(incoming(), msgId)
+        && isVerified()
+        && incoming().senderUid == request.auth.uid
+        && (incoming().senderRole == 'student' || isAdmin())
+        && (!('pinned' in incoming()) || incoming().pinned == false || isAdmin());
+      allow update: if isValidId(msgId)
+        && isValidChatMessage(incoming(), msgId)
+        && incoming().id == existing().id
+        && incoming().senderUid == existing().senderUid
+        && incoming().createdAt == existing().createdAt
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'reactions']))
+          || (isVerified() && incoming().diff(existing()).affectedKeys().hasOnly(['reactions']))
+        );
+      allow delete: if isValidId(msgId) && isVerified() && (
+        isAdmin() || existing().senderUid == request.auth.uid
+      );
+    }
+
+    // Ephemeral Group Chat Typing Indicator (Strictly logged-in verified users)
+    match /chatTyping/{uid} {
+      allow get: if isValidId(uid) && isVerified();
+      allow list: if isVerified();
+      allow create, update: if isValidId(uid) && isValidChatTyping(incoming(), uid) && isVerified() && request.auth.uid == uid;
+      allow delete: if isValidId(uid) && isVerified() && (request.auth.uid == uid || isAdmin());
+    }
+
+    // Academic Calendar Events (Public read, Admin write)
+    match /calendarEvents/{eventId} {
+      allow get: if isValidId(eventId);
+      allow list: if true;
+      allow create: if isValidId(eventId) && isValidCalendarEvent(incoming(), eventId) && isAdmin();
+      allow update: if isValidId(eventId) && isValidCalendarEvent(incoming(), eventId) && isAdmin()
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'description', 'category', 'startAt', 'endAt',
+          'allDay', 'courseId', 'location', 'updatedAt'
+        ]);
+      allow delete: if isValidId(eventId) && isAdmin();
+    }
+
+    // Multi-Google Drive Storage Account Metadata (Admin-only; ZERO tokens or passwords stored here)
+    match /storageAccounts/{accountId} {
+      allow get: if isValidId(accountId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(accountId) && isValidStorageAccount(incoming(), accountId) && isAdmin();
+      allow update: if isValidId(accountId) && isValidStorageAccount(incoming(), accountId) && isAdmin()
+        && incoming().id == existing().id
+        && incoming().connectedAt == existing().connectedAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'label', 'folderName', 'folderId', 'quotaTotalBytes', 'quotaUsedBytes',
+          'isDefault', 'assignedCategories', 'status', 'updatedAt'
+        ]);
+      allow delete: if isValidId(accountId) && isAdmin();
+    }
+
+    // Immutable Activity Audit Log (Append-only create, Admin read-only, no update/delete)
+    match /activityLogs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId)
+        && isValidActivityLog(incoming(), logId)
+        && (
+          isAdmin()
+          || (isVerified() && incoming().actorUid == request.auth.uid)
+          || (request.auth == null && incoming().actorUid == 'guest' && incoming().actorRole == 'guest')
+        );
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // Push Notification Devices (Admin can list/count; individual device can upsert/read its own doc)
+    match /pushDevices/{deviceId} {
+      allow get: if isValidId(deviceId);
+      allow list: if isAdmin();
+      allow create, update: if isValidId(deviceId) && isValidPushDevice(incoming(), deviceId);
+      allow delete: if isValidId(deviceId) && (isAdmin() || (isVerified() && resource.data.uid == request.auth.uid));
+    }
+
+    // Push Notification Broadcasts (Public read for subscribed devices, Admin write)
+    match /pushNotifications/{notifId} {
+      allow get: if isValidId(notifId);
+      allow list: if true;
+      allow create: if isValidId(notifId) && isValidPushNotification(incoming(), notifId) && isAdmin();
+      allow update: if false;
+      allow delete: if isValidId(notifId) && isAdmin();
+    }
+
+    // Per-User Preferences (Recently Viewed synced across sessions for signed-in users)
+    match /userPrefs/{uid} {
+      allow get: if isValidId(uid) && isVerified() && request.auth.uid == uid;
+      allow create, update: if isValidId(uid) && isValidUserPrefs(incoming(), uid) && isVerified() && request.auth.uid == uid;
+      allow delete: if isValidId(uid) && isVerified() && request.auth.uid == uid;
+    }
+
+    // Live Online Presence (Heartbeat write for active users; Admin reads live list in Activity Log)
+    match /onlinePresence/{presenceId} {
+      allow get: if isValidId(presenceId) && isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if isValidId(presenceId) && isValidOnlinePresence(incoming(), presenceId);
+      allow delete: if isValidId(presenceId);
+    }
+  }
+}

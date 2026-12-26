@@ -1,0 +1,409 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted administrator membership marker keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "maxLength": 120 },
+        "addedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid"]
+    },
+    "HubMeta": {
+      "title": "HubMeta",
+      "description": "Global site branding, deep Admin Studio UI defaults, Google Drive upload config, active semester ID, and seed flag.",
+      "type": "object",
+      "properties": {
+        "currentSemesterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "seeded": { "type": "boolean" },
+        "version": { "type": "integer" },
+        "settings": { "type": "object", "description": "SiteSettings configuration map." },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["currentSemesterId", "seeded", "settings"]
+    },
+    "Semester": {
+      "title": "Semester",
+      "description": "Academic semester bucket.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "status": { "type": "string", "enum": ["active", "archived"] },
+        "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["id", "name", "status", "createdAt"]
+    },
+    "Course": {
+      "title": "Course",
+      "description": "Academic course belonging to a semester.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "semesterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "code": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "shortLabel": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "tone": { "type": "string", "enum": ["blue", "green", "amber", "purple", "red"] },
+        "instructor": { "type": "string", "maxLength": 120 },
+        "credits": { "type": "number" },
+        "description": { "type": "string", "maxLength": 1500 }
+      },
+      "required": ["id", "semesterId", "name", "code", "shortLabel", "tone", "instructor", "credits", "description"]
+    },
+    "Notice": {
+      "title": "Notice",
+      "description": "Departmental or course-wise notice with optional countdown expiry, pin status, and bounded inline/Drive attachments.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "semesterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 5000 },
+        "scope": { "type": "string", "enum": ["general", "course"] },
+        "courseId": { "type": "string", "maxLength": 128 },
+        "badgeLabel": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "tone": { "type": "string", "enum": ["blue", "green", "amber", "purple", "red"] },
+        "sourceLabel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "publishedAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "expiresAt": { "type": "string", "maxLength": 64 },
+        "deadlineAt": { "type": "string", "maxLength": 64 },
+        "archived": { "type": "boolean" },
+        "archivedAt": { "type": "string", "maxLength": 64 },
+        "archivedReason": { "type": "string", "enum": ["expired", "manual"] },
+        "pinned": { "type": "boolean" },
+        "attachments": { "type": "array", "description": "Bounded list of up to 12 NoticeAttachment maps." },
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 80 },
+        "studentId": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "deleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "maxLength": 64 },
+        "deletedByUid": { "type": "string", "maxLength": 128 },
+        "deletedByName": { "type": "string", "maxLength": 80 }
+      },
+      "required": ["id", "semesterId", "title", "body", "scope", "badgeLabel", "tone", "sourceLabel", "publishedAt", "archived"]
+    },
+    "ResourceItem": {
+      "title": "ResourceItem",
+      "description": "Course or general study resource (Google Drive file, external link, or small inline document under 450 KB).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "semesterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "fileType": { "type": "string", "enum": ["PDF", "PPTX", "DOCX", "LINK", "IMG", "VIDEO"] },
+        "sizeLabel": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "url": { "type": "string", "maxLength": 1000 },
+        "downloadUrl": { "type": "string", "maxLength": 1000 },
+        "driveFileId": { "type": "string", "maxLength": 160 },
+        "storageProvider": { "type": "string", "enum": ["inline", "drive", "link"] },
+        "dataContent": { "type": "string", "maxLength": 650000 },
+        "fileName": { "type": "string", "maxLength": 200 },
+        "mimeType": { "type": "string", "maxLength": 120 },
+        "uploadedBy": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "uploadedAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "featured": { "type": "boolean" },
+        "frequent": { "type": "boolean" },
+        "quickShare": { "type": "boolean" },
+        "deleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "maxLength": 64 },
+        "deletedByUid": { "type": "string", "maxLength": 128 },
+        "deletedByName": { "type": "string", "maxLength": 80 }
+      },
+      "required": ["id", "semesterId", "title", "description", "fileType", "sizeLabel", "url", "uploadedBy", "uploadedAt"]
+    },
+    "TipGuide": {
+      "title": "TipGuide",
+      "description": "Study tip, lab guide, exam prep note, or sudden tutorial.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "semesterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 6000 },
+        "category": { "type": "string", "enum": ["Study Tip", "Lab Guide", "Exam Prep", "Sudden Tutorial"] },
+        "tone": { "type": "string", "enum": ["blue", "green", "amber", "purple", "red"] },
+        "author": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["id", "semesterId", "title", "summary", "content", "category", "tone", "author", "createdAt"]
+    },
+    "UsefulLink": {
+      "title": "UsefulLink",
+      "description": "Curated academic, research, government, or community link.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "url": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "category": { "type": "string", "enum": ["University", "Research", "Government", "Community"] },
+        "tone": { "type": "string", "enum": ["blue", "green", "amber", "purple", "red"] },
+        "iconKey": { "type": "string", "enum": ["globe", "graduation", "book", "search", "users", "sprout", "flask", "landmark", "file", "compass"] },
+        "courseId": { "type": "string", "maxLength": 128 },
+        "description": { "type": "string", "maxLength": 500 },
+        "showOnHome": { "type": "boolean" }
+      },
+      "required": ["id", "name", "url", "category", "tone", "iconKey"]
+    },
+    "CustomPage": {
+      "title": "CustomPage",
+      "description": "Admin-created or approved student-proposed standalone website page addressable at #/page/<slug>.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-z0-9\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "subtitle": { "type": "string", "maxLength": 300 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 12000 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "iconKey": { "type": "string", "enum": ["file", "book", "compass", "globe", "graduation", "sprout", "flask", "landmark", "users", "megaphone", "calendar"] },
+        "tone": { "type": "string", "enum": ["blue", "green", "amber", "purple", "red"] },
+        "showInNav": { "type": "boolean" },
+        "published": { "type": "boolean" },
+        "order": { "type": "number" },
+        "attachments": { "type": "array", "description": "Bounded list of up to 12 NoticeAttachment maps." },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "updatedAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["id", "slug", "title", "body", "category", "iconKey", "tone", "showInNav", "published", "order", "createdBy", "createdAt", "updatedAt"]
+    },
+    "HubComment": {
+      "title": "HubComment",
+      "description": "Public comment attached to a notice, resource, tip guide, or custom page.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetType": { "type": "string", "enum": ["notice", "resource", "tip", "page"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "author": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "studentId": { "type": "string", "maxLength": 40 },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "role": { "type": "string", "enum": ["admin", "student"] },
+        "text": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["id", "targetType", "targetId", "author", "authorUid", "role", "text", "createdAt"]
+    },
+    "ReviewItem": {
+      "title": "ReviewItem",
+      "description": "Student-submitted contribution (no login required, Name + optional Student ID) or edit request awaiting Admin approval.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["contribution", "edit_request"] },
+        "entityType": { "type": "string", "enum": ["notice", "resource", "tip", "link", "page"] },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "submittedBy": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "studentId": { "type": "string", "maxLength": 40 },
+        "submittedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "submittedAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "status": { "type": "string", "enum": ["pending", "approved", "declined"] },
+        "payload": { "type": "object" }
+      },
+      "required": ["id", "kind", "entityType", "title", "summary", "submittedBy", "submittedByUid", "submittedAt", "status", "payload"]
+    },
+    "HubItem": {
+      "title": "HubItem",
+      "description": "Shared community item covering course notes, exam suggestions, previous question bank, recorded class links, instant classroom document box, and timed event photos.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["note", "suggestion", "question", "recording", "docbox", "photo", "teacher"] },
+        "semesterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "fileType": { "type": "string", "enum": ["PDF", "PPTX", "DOCX", "LINK", "IMG", "VIDEO"] },
+        "sizeLabel": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "url": { "type": "string", "maxLength": 1000 },
+        "downloadUrl": { "type": "string", "maxLength": 1000 },
+        "driveFileId": { "type": "string", "maxLength": 160 },
+        "thumbnailUrl": { "type": "string", "maxLength": 1000 },
+        "storageProvider": { "type": "string", "enum": ["inline", "drive", "link"] },
+        "dataContent": { "type": "string", "maxLength": 650000 },
+        "fileName": { "type": "string", "maxLength": 200 },
+        "mimeType": { "type": "string", "maxLength": 120 },
+        "examType": { "type": "string", "enum": ["Midterm", "Final", "Quiz", "Lab Exam", "Other"] },
+        "examYear": { "type": "string", "maxLength": 16 },
+        "eventName": { "type": "string", "maxLength": 120 },
+        "recordedDate": { "type": "string", "maxLength": 32 },
+        "designation": { "type": "string", "maxLength": 120 },
+        "department": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "officeRoom": { "type": "string", "maxLength": 80 },
+        "officeHours": { "type": "string", "maxLength": 120 },
+        "uploaderName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "uploaderEmail": { "type": "string", "maxLength": 160 },
+        "uploaderUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "studentId": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "expiresAt": { "type": "string", "maxLength": 64 },
+        "deleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "maxLength": 64 },
+        "deletedByUid": { "type": "string", "maxLength": 128 },
+        "deletedByName": { "type": "string", "maxLength": 80 }
+      },
+      "required": ["id", "kind", "semesterId", "title", "description", "fileType", "sizeLabel", "url", "uploaderName", "uploaderUid", "createdAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Group chat text message with optional reply reference, emoji reactions, and admin pin status.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "authorRole": { "type": "string", "enum": ["student", "admin"] },
+        "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "reactions": { "type": "object" },
+        "pinned": { "type": "boolean" }
+      },
+      "required": ["id", "text", "authorUid", "authorName", "authorRole", "createdAt"]
+    },
+    "CalendarEvent": {
+      "title": "CalendarEvent",
+      "description": "Academic Calendar event created by Admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "enum": ["class", "exam", "assignment", "event", "holiday", "notice"] },
+        "startDate": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["id", "title", "category", "startDate", "createdAt"]
+    },
+    "StorageAccount": {
+      "title": "StorageAccount",
+      "description": "Admin-connected Google Drive storage provider metadata (never stores passwords or OAuth tokens).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "quotaTotalBytes": { "type": "number" },
+        "quotaUsedBytes": { "type": "number" },
+        "isDefault": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["connected", "expired", "disconnected"] }
+      },
+      "required": ["id", "email", "quotaTotalBytes", "quotaUsedBytes", "isDefault", "status"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Append-only Admin audit log entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "targetLabel": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["id", "actorUid", "actorName", "category", "action", "targetLabel", "createdAt"]
+    },
+    "PushNotification": {
+      "title": "PushNotification",
+      "description": "Admin broadcast notification delivered to opted-in devices.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["id", "title", "message", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted admin UID registry. Self-read allowed; admin-only writes."
+    },
+    "/meta/{docId}": {
+      "schema": { "$ref": "#/entities/HubMeta" },
+      "description": "Global site configuration document (/meta/hub). Public read, admin write."
+    },
+    "/semesters/{semesterId}": {
+      "schema": { "$ref": "#/entities/Semester" },
+      "description": "Academic semesters. Public read, admin write."
+    },
+    "/courses/{courseId}": {
+      "schema": { "$ref": "#/entities/Course" },
+      "description": "Courses across semesters. Public read, admin write."
+    },
+    "/notices/{noticeId}": {
+      "schema": { "$ref": "#/entities/Notice" },
+      "description": "Active, archived, and soft-deleted (Trashbox) notices. Signed-in students may create live notices, edit/soft-delete only their own; Admin has full control including restore and permanent deletion."
+    },
+    "/resources/{resourceId}": {
+      "schema": { "$ref": "#/entities/ResourceItem" },
+      "description": "Study files (Google Drive or inline <450KB) and links. Public read, admin write, targeted downloadCount increment."
+    },
+    "/tips/{tipId}": {
+      "schema": { "$ref": "#/entities/TipGuide" },
+      "description": "Study tips, lab guides, and sudden tutorials. Public read, admin write."
+    },
+    "/links/{linkId}": {
+      "schema": { "$ref": "#/entities/UsefulLink" },
+      "description": "Useful links directory. Public read, admin write."
+    },
+    "/pages/{pageId}": {
+      "schema": { "$ref": "#/entities/CustomPage" },
+      "description": "Custom standalone pages (#/page/<slug>). Published pages public read; drafts and writes admin-only."
+    },
+    "/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/HubComment" },
+      "description": "Public comments. Signed-in users or no-login guests create with bounded fields; owner or admin deletes."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/ReviewItem" },
+      "description": "Admin approval queue. Admin reads/moderates all; submitter reads own (when signed in); guests and users submit strictly as status=pending."
+    },
+    "/hubItems/{itemId}": {
+      "schema": { "$ref": "#/entities/HubItem" },
+      "description": "Publicly readable course notes, suggestions, question bank, recordings, instant document box, and event photos. Targeted downloadCount increment allowed."
+    },
+    "/chatMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Text-only group chat with emoji reactions and admin pinning. Public read; verified Google users post/react; owner or Admin deletes."
+    },
+    "/chatTyping/{uid}": {
+      "description": "Ephemeral typing presence documents keyed by verified user UID."
+    },
+    "/calendarEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/CalendarEvent" },
+      "description": "Academic Calendar events. Public read; Admin-only write."
+    },
+    "/storageAccounts/{accountId}": {
+      "schema": { "$ref": "#/entities/StorageAccount" },
+      "description": "Admin-only Google Drive storage account metadata (zero passwords or tokens stored)."
+    },
+    "/activityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Immutable append-only Admin audit trail. Admin-only read; verified users create own logs; update/delete blocked."
+    },
+    "/pushNotifications/{notifId}": {
+      "schema": { "$ref": "#/entities/PushNotification" },
+      "description": "Broadcast alerts. Public read; Admin-only write."
+    },
+    "/pushDevices/{deviceId}": {
+      "description": "Device notification opt-in preferences. Admin list; device write."
+    },
+    "/userPrefs/{uid}": {
+      "description": "Per-user Recently Viewed history synced across devices for verified Google accounts."
+    }
+  }
+}

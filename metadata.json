@@ -1,0 +1,6 @@
+{
+  "name": "DIU Course Hub",
+  "description": "A modern, calm Material 3 dashboard for DIU Agriculture course resources, timed notices, tips, guides, and useful links.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
