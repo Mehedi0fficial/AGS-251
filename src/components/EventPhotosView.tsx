@@ -250,8 +250,7 @@ export function EventPhotosView({
     }
   };
 
-  const canDelete = (it: HubItem) =>
-    isAdmin || isRealAdmin || (Boolean(authUser?.uid) && it.uploaderUid === authUser?.uid);
+  const canDelete = (_it: HubItem) => isAdmin;
 
   const downloadPhoto = (it: HubItem) => {
     const target = it.driveFileId ? buildDriveDownloadUrl(it.driveFileId) : it.downloadUrl || it.url;
@@ -324,14 +323,16 @@ export function EventPhotosView({
                 <span className="font-semibold text-[var(--hub-text)] max-w-[180px] truncate">
                   {p.title}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => onDeleteItem(p)}
-                  className="cursor-pointer inline-flex items-center gap-1 px-2 py-0.5 rounded-[7px] bg-[var(--hub-red-soft)] text-[var(--hub-red)] font-semibold hover:brightness-95"
-                >
-                  <Trash2 className="w-3 h-3" />
-                  <span>Delete</span>
-                </button>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => onDeleteItem(p)}
+                    className="cursor-pointer inline-flex items-center gap-1 px-2 py-0.5 rounded-[7px] bg-[var(--hub-red-soft)] text-[var(--hub-red)] font-semibold hover:brightness-95"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>Delete</span>
+                  </button>
+                )}
               </div>
             ))}
           </div>

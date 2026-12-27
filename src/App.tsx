@@ -61,7 +61,6 @@ import type {
   UsefulLink,
 } from './types';
 import { createSeedState } from './data/seedData';
-import { buildSampleReferenceNotices } from './data/sampleNotices';
 import {
   ACCENT_SWATCHES,
   FONT_SIZE_PRESETS,
@@ -289,13 +288,14 @@ export default function App() {
   const settingsSaveTimerRef = useRef<number | null>(null);
   const settingsSavingCountRef = useRef<number>(0);
   const settingsWriteResolversRef = useRef<Array<(ok: boolean) => void>>([]);
+  const lastSavedMetaKeyRef = useRef<string>('');
 
   const initialRoute = useMemo(() => parseRouteHash(typeof window !== 'undefined' ? window.location.hash : ''), []);
   const [activeTab, setActiveTab] = useState<NavTab>(initialRoute.tab);
   const [selectedCourseId, setSelectedCourseId] = useState<string | null>(initialRoute.courseId);
   const [selectedPageSlug, setSelectedPageSlug] = useState<string | null>(initialRoute.pageSlug);
   const [selectedNoticeId, setSelectedNoticeId] = useState<string | null>(initialRoute.noticeId);
-  const [noticesInitialTab, setNoticesInitialTab] = useState<'all' | 'trash'>('all');
+  const [noticesInitialTab, setNoticesInitialTab] = useState<'deadlines' | 'all' | 'trash'>('deadlines');
   const [hubItems, setHubItems] = useState<HubItem[]>([]);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatTyping, setChatTyping] = useState<ChatTyping[]>([]);
@@ -1259,14 +1259,26 @@ export default function App() {
       window.clearTimeout(settingsSaveTimerRef.current);
       settingsSaveTimerRef.current = null;
     }
+    const targetSettings = cloudDefaultsRef.current || latestSettingsRef.current;
+    const payloadKey = JSON.stringify({
+      sem: latestSemesterIdRef.current,
+      seeded: cloudSeededRef.current,
+      ver: latestVersionRef.current,
+      s: targetSettings,
+    });
+    if (payloadKey === lastSavedMetaKeyRef.current) {
+      resolveSettingsWaiters(true);
+      return true;
+    }
     settingsSavingCountRef.current += 1;
     try {
       await saveHubMeta({
         currentSemesterId: latestSemesterIdRef.current,
         seeded: cloudSeededRef.current,
         version: latestVersionRef.current,
-        settings: cloudDefaultsRef.current || latestSettingsRef.current,
+        settings: targetSettings,
       });
+      lastSavedMetaKeyRef.current = payloadKey;
       resolveSettingsWaiters(true);
       return true;
     } catch (err) {
@@ -1289,7 +1301,7 @@ export default function App() {
     setSelectedCourseId(tab === 'courses' ? courseId : null);
     setSelectedPageSlug(tab === 'page' ? pageSlug : null);
     setSelectedNoticeId(tab === 'notice' ? noticeId : null);
-    if (tab === 'notices') setNoticesInitialTab('all');
+    if (tab === 'notices') setNoticesInitialTab('deadlines');
     const nextHash = buildRouteHash(
       tab,
       tab === 'courses' ? courseId : null,
@@ -1474,7 +1486,15 @@ export default function App() {
     });
   };
 
+  const canEditTabs = isRealAdmin || Boolean(state.settings.allowStudentTabEditing);
+
   const handleUpdateCustomTabs = (key: string, nextTabs: CustomTabDef[]) => {
+    const isFolderKey = key.startsWith('folders_');
+    const allowed = isFolderKey || isRealAdminRef.current || Boolean(latestSettingsRef.current.allowStudentTabEditing);
+    if (!allowed) {
+      showToast('Only Admin can add, delete, or reorder tabs.');
+      return;
+    }
     const prevCustom = latestSettingsRef.current.customTabs || {};
     handleUpdateSettings({ customTabs: { ...prevCustom, [key]: nextTabs } });
   };
@@ -1485,17 +1505,19 @@ export default function App() {
     archiveCurrent: boolean,
     archiveCourseNotices = true
   ) => {
+    const canArchive = isRealAdminRef.current;
+    const shouldArchiveCurrent = canArchive && archiveCurrent;
     const semId = generateId('sem');
     const prevSemId = state.currentSemesterId;
     const nowIso = new Date().toISOString();
     const newSem = { id: semId, name, status: 'active' as const, createdAt: nowIso };
     const newCourses = parseBatchCourses(batchCoursesText, semId, 0);
-    const archivedPrev = archiveCurrent
+    const archivedPrev = shouldArchiveCurrent
       ? state.semesters.find((s) => s.id === prevSemId)
       : undefined;
 
     const courseNoticesToArchive: Notice[] =
-      archiveCurrent && archiveCourseNotices
+      shouldArchiveCurrent && archiveCourseNotices
         ? state.notices
             .filter(
               (n) =>
@@ -1519,7 +1541,7 @@ export default function App() {
       semesters: [
         newSem,
         ...prev.semesters.map((s) =>
-          archiveCurrent && s.id === prev.currentSemesterId ? { ...s, status: 'archived' as const } : s
+          shouldArchiveCurrent && s.id === prev.currentSemesterId ? { ...s, status: 'archived' as const } : s
         ),
       ],
       courses: [...newCourses, ...prev.courses],
@@ -1612,32 +1634,6 @@ export default function App() {
     }));
     void upsertNoticeDoc(updated).catch((err) => formatWriteErr('Could not update completion status.', err));
     showToast(nextCompleted ? 'Marked as completed (moved to History).' : 'Marked active again.');
-  };
-
-  const handleLoadSampleNotices = async () => {
-    const { coursesToEnsure, notices: sampleNotices } = buildSampleReferenceNotices(
-      state.currentSemesterId,
-      state.courses,
-      Date.now()
-    );
-    const missingCourses = coursesToEnsure.filter(
-      (c) => !state.courses.some((existing) => existing.id === c.id)
-    );
-    setState((prev) => ({
-      ...prev,
-      courses: [...prev.courses, ...missingCourses],
-      notices: [
-        ...sampleNotices.filter((s) => !prev.notices.some((existing) => existing.id === s.id)),
-        ...prev.notices,
-      ],
-    }));
-    try {
-      for (const c of missingCourses) await upsertCourseDoc(c);
-      for (const n of sampleNotices) await upsertNoticeDoc(n);
-    } catch (err) {
-      formatWriteErr('Could not save all sample notices to cloud.', err);
-    }
-    showToast(`Loaded ${sampleNotices.length} sample notices.`);
   };
 
   const handleUpdateNotice = (updated: Notice) => {
@@ -1779,6 +1775,10 @@ export default function App() {
   };
 
   const handleAddGlobalCourse = async (name: string, tone?: PastelTone): Promise<string | null> => {
+    if (!(isRealAdminRef.current || Boolean(latestSettingsRef.current.allowStudentTabEditing))) {
+      showToast('Only Admin can add, delete, or reorder tabs.');
+      return null;
+    }
     const clean = name.trim();
     if (!clean) return null;
     const existing = state.courses.find(
@@ -1810,12 +1810,17 @@ export default function App() {
   };
 
   const handleDeleteCourse = (courseId: string) => {
+    if (!requireAdmin()) return;
     setState((prev) => ({ ...prev, courses: prev.courses.filter((c) => c.id !== courseId) }));
     void deleteCourseDoc(courseId).catch((err) => formatWriteErr('Could not delete course.', err));
     showToast('Course removed.');
   };
 
   const handleReorderCourses = (next: Course[]) => {
+    if (!(isRealAdminRef.current || Boolean(latestSettingsRef.current.allowStudentTabEditing))) {
+      showToast('Only Admin can add, delete, or reorder tabs.');
+      return;
+    }
     const orderById = new Map(next.map((c, idx) => [c.id, idx]));
     setState((prev) => ({
       ...prev,
@@ -1829,6 +1834,7 @@ export default function App() {
   };
 
   const handleDeleteSemester = (semesterId: string) => {
+    if (!requireAdmin()) return;
     if (state.semesters.length <= 1) {
       showToast('Keep at least one semester.');
       return;
@@ -1861,6 +1867,7 @@ export default function App() {
   };
 
   const handleToggleArchiveSemester = (semesterId: string) => {
+    if (!requireAdmin()) return;
     const target = state.semesters.find((s) => s.id === semesterId);
     if (!target) return;
     const nextStatus: Semester['status'] = target.status === 'archived' ? 'active' : 'archived';
@@ -1985,11 +1992,25 @@ export default function App() {
   };
 
   const handleUpdateResource = (updated: ResourceItem) => {
+    const existing = state.resources.find((r) => r.id === updated.id);
+    if (existing && Boolean(updated.deleted) !== Boolean(existing.deleted) && !requireAdmin()) {
+      return;
+    }
+    const safeUpdated =
+      existing && !isRealAdminRef.current
+        ? {
+            ...updated,
+            deleted: existing.deleted,
+            deletedAt: existing.deletedAt,
+            deletedByUid: existing.deletedByUid,
+            deletedByName: existing.deletedByName,
+          }
+        : updated;
     setState((prev) => ({
       ...prev,
-      resources: prev.resources.map((r) => (r.id === updated.id ? updated : r)),
+      resources: prev.resources.map((r) => (r.id === safeUpdated.id ? safeUpdated : r)),
     }));
-    void upsertResourceDoc(updated).catch((err) => formatWriteErr('Could not update file.', err));
+    void upsertResourceDoc(safeUpdated).catch((err) => formatWriteErr('Could not update file.', err));
   };
 
   const handleDeleteResource = (id: string) => {
@@ -2119,6 +2140,10 @@ export default function App() {
   };
 
   const handleCreateHubItem = async (item: Omit<HubItem, 'id' | 'createdAt'>): Promise<HubItem> => {
+    if (item.kind === 'teacher' && !authUser?.emailVerified) {
+      showToast('Please sign in to add a teacher.');
+      throw new Error('Sign in required to add a teacher.');
+    }
     const created: HubItem = {
       ...item,
       id: generateId('hub'),
@@ -2146,6 +2171,7 @@ export default function App() {
   };
 
   const handleDeleteHubItem = async (item: HubItem) => {
+    if (item.kind !== 'teacher' && !requireAdmin()) return;
     const finish = async (alsoDrive: boolean) => {
       setConfirmBusy(true);
       try {
@@ -3937,11 +3963,11 @@ export default function App() {
               onPreviewFile={setPreviewFile}
               onSwitchTab={(t) => navigate(t)}
               onDownloadItem={handleDownloadHubItem}
-              onAddGlobalCourse={handleAddGlobalCourse}
-              onDeleteCourse={handleDeleteCourse}
-              onReorderCourses={handleReorderCourses}
+              onAddGlobalCourse={canEditTabs ? handleAddGlobalCourse : undefined}
+              onDeleteCourse={isRealAdmin ? handleDeleteCourse : undefined}
+              onReorderCourses={canEditTabs ? handleReorderCourses : undefined}
               customTabs={state.settings.customTabs?.noteCategories}
-              onUpdateCustomTabs={(tabs) => handleUpdateCustomTabs('noteCategories', tabs)}
+              onUpdateCustomTabs={canEditTabs ? (tabs) => handleUpdateCustomTabs('noteCategories', tabs) : undefined}
               folders={state.settings.customTabs?.folders_notes}
               onUpdateFolders={(tabs) => handleUpdateCustomTabs('folders_notes', tabs)}
               onUpdateItem={handleUpdateHubItem}
@@ -3979,11 +4005,11 @@ export default function App() {
               onPreviewFile={setPreviewFile}
               onSwitchTab={(t) => navigate(t)}
               onDownloadItem={handleDownloadHubItem}
-              onAddGlobalCourse={handleAddGlobalCourse}
-              onDeleteCourse={handleDeleteCourse}
-              onReorderCourses={handleReorderCourses}
+              onAddGlobalCourse={canEditTabs ? handleAddGlobalCourse : undefined}
+              onDeleteCourse={isRealAdmin ? handleDeleteCourse : undefined}
+              onReorderCourses={canEditTabs ? handleReorderCourses : undefined}
               customTabs={state.settings.customTabs?.questionCategories}
-              onUpdateCustomTabs={(tabs) => handleUpdateCustomTabs('questionCategories', tabs)}
+              onUpdateCustomTabs={canEditTabs ? (tabs) => handleUpdateCustomTabs('questionCategories', tabs) : undefined}
               folders={state.settings.customTabs?.folders_questions}
               onUpdateFolders={(tabs) => handleUpdateCustomTabs('folders_questions', tabs)}
               onUpdateItem={handleUpdateHubItem}
@@ -4012,11 +4038,11 @@ export default function App() {
                 await handleCreateHubItem(item);
               }}
               onDeleteItem={handleDeleteHubItem}
-              onAddGlobalCourse={handleAddGlobalCourse}
-              onDeleteCourse={handleDeleteCourse}
-              onReorderCourses={handleReorderCourses}
+              onAddGlobalCourse={canEditTabs ? handleAddGlobalCourse : undefined}
+              onDeleteCourse={isRealAdmin ? handleDeleteCourse : undefined}
+              onReorderCourses={canEditTabs ? handleReorderCourses : undefined}
               customTabs={state.settings.customTabs?.recordingCategories}
-              onUpdateCustomTabs={(tabs) => handleUpdateCustomTabs('recordingCategories', tabs)}
+              onUpdateCustomTabs={canEditTabs ? (tabs) => handleUpdateCustomTabs('recordingCategories', tabs) : undefined}
               folders={state.settings.customTabs?.folders_recordings}
               onUpdateFolders={(tabs) => handleUpdateCustomTabs('folders_recordings', tabs)}
               onUpdateItem={handleUpdateHubItem}
@@ -4107,7 +4133,7 @@ export default function App() {
               }}
               onUpdateItem={handleUpdateHubItem}
               onDeleteItem={handleDeleteHubItem}
-              onAddGlobalCourse={handleAddGlobalCourse}
+              onSignIn={handleSignIn}
               onToast={showToast}
             />
           )}
@@ -4140,14 +4166,14 @@ export default function App() {
               }}
               onCreateSemester={handleCreateSemester}
               onCreateCourse={handleCreateCourse}
-              onDeleteCourse={handleDeleteCourse}
-              onDeleteSemester={handleDeleteSemester}
+              onDeleteCourse={isRealAdmin ? handleDeleteCourse : undefined}
+              onDeleteSemester={isRealAdmin ? handleDeleteSemester : undefined}
               onReorderSemesters={handleReorderSemesters}
-              onToggleArchiveSemester={handleToggleArchiveSemester}
-              onReorderCourses={handleReorderCourses}
-              onAddGlobalCourse={handleAddGlobalCourse}
+              onToggleArchiveSemester={isRealAdmin ? handleToggleArchiveSemester : undefined}
+              onReorderCourses={canEditTabs ? handleReorderCourses : undefined}
+              onAddGlobalCourse={canEditTabs ? handleAddGlobalCourse : undefined}
               customResourceTabs={state.settings.customTabs?.courseResourceTabs}
-              onUpdateCustomResourceTabs={(tabs) => handleUpdateCustomTabs('courseResourceTabs', tabs)}
+              onUpdateCustomResourceTabs={canEditTabs ? (tabs) => handleUpdateCustomTabs('courseResourceTabs', tabs) : undefined}
               folders={state.settings.customTabs?.folders_courses}
               onUpdateFolders={(tabs) => handleUpdateCustomTabs('folders_courses', tabs)}
               onUpdateResource={handleUpdateResource}
@@ -4190,11 +4216,10 @@ export default function App() {
               initialTab={noticesInitialTab}
               customCategoryTabs={state.settings.customTabs?.noticeCategories}
               customTopTabs={state.settings.customTabs?.noticeTop}
-              onUpdateCustomCategoryTabs={(tabs) => handleUpdateCustomTabs('noticeCategories', tabs)}
-              onUpdateCustomTopTabs={(tabs) => handleUpdateCustomTabs('noticeTop', tabs)}
-              onAddGlobalCourse={handleAddGlobalCourse}
+              onUpdateCustomCategoryTabs={canEditTabs ? (tabs) => handleUpdateCustomTabs('noticeCategories', tabs) : undefined}
+              onUpdateCustomTopTabs={canEditTabs ? (tabs) => handleUpdateCustomTabs('noticeTop', tabs) : undefined}
+              onAddGlobalCourse={canEditTabs ? handleAddGlobalCourse : undefined}
               onToggleNoticeComplete={handleToggleNoticeComplete}
-              onLoadSampleNotices={handleLoadSampleNotices}
               onSignIn={handleSignIn}
               onConnectDrive={handleConnectDrive}
               onUploadDriveFile={handleUploadDriveAttachment}

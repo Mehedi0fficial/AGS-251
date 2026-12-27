@@ -4,6 +4,8 @@ import {
   Clock,
   Copy,
   GraduationCap,
+  Landmark,
+  LogIn,
   Mail,
   Pencil,
   Phone,
@@ -28,7 +30,7 @@ interface TeachersViewProps {
   onCreateItem: (item: Omit<HubItem, 'id' | 'createdAt'>) => Promise<void>;
   onUpdateItem?: (item: HubItem) => Promise<void>;
   onDeleteItem: (item: HubItem) => Promise<void>;
-  onAddGlobalCourse?: (name: string) => Promise<string | null>;
+  onSignIn?: () => Promise<void> | void;
   onToast: (msg: string) => void;
 }
 
@@ -52,7 +54,7 @@ export function TeachersView({
   onCreateItem,
   onUpdateItem,
   onDeleteItem,
-  onAddGlobalCourse,
+  onSignIn,
   onToast,
 }: TeachersViewProps) {
   const [courseFilter, setCourseFilter] = useState<string>('all');
@@ -61,21 +63,15 @@ export function TeachersView({
   const [editingItem, setEditingItem] = useState<HubItem | null>(null);
   const [saving, setSaving] = useState(false);
 
-  // Form state
+  // Strictly 5 fields: Teacher Name, Designation, Department, Institution, Details
   const [name, setName] = useState('');
   const [designation, setDesignation] = useState('');
-  const [department, setDepartment] = useState('Department of Agricultural Science');
-  const [courseId, setCourseId] = useState('');
-  const [email, setEmail] = useState('');
-  const [phone, setPhone] = useState('');
-  const [officeRoom, setOfficeRoom] = useState('');
-  const [officeHours, setOfficeHours] = useState('');
-  const [notes, setNotes] = useState('');
-  const [contributorName, setContributorName] = useState('');
-  const [studentId, setStudentId] = useState('');
-  const [newCourseName, setNewCourseName] = useState('');
-  const [addingCourse, setAddingCourse] = useState(false);
+  const [department, setDepartment] = useState('');
+  const [institution, setInstitution] = useState('');
+  const [details, setDetails] = useState('');
   const [error, setError] = useState('');
+
+  const isSignedIn = Boolean(authUser?.uid);
 
   const semCourses = useMemo(
     () => courses.filter((c) => c.semesterId === currentSemesterId),
@@ -98,6 +94,7 @@ export function TeachersView({
           i.title,
           i.designation,
           i.department,
+          i.institution,
           i.email,
           i.phone,
           i.officeRoom,
@@ -115,19 +112,18 @@ export function TeachersView({
     setEditingItem(null);
     setName('');
     setDesignation('');
-    setDepartment('Department of Agricultural Science');
-    setCourseId(courseFilter !== 'all' && courseFilter !== 'general' ? courseFilter : '');
-    setEmail('');
-    setPhone('');
-    setOfficeRoom('');
-    setOfficeHours('');
-    setNotes('');
-    setContributorName(authUser?.displayName || '');
-    setStudentId('');
+    setDepartment('');
+    setInstitution('');
+    setDetails('');
     setError('');
   };
 
   const openCreateModal = () => {
+    if (!isSignedIn) {
+      onToast('Please sign in to add a teacher.');
+      if (onSignIn) void onSignIn();
+      return;
+    }
     resetForm();
     setModalOpen(true);
   };
@@ -137,14 +133,8 @@ export function TeachersView({
     setName(item.title);
     setDesignation(item.designation || '');
     setDepartment(item.department || '');
-    setCourseId(item.courseId || '');
-    setEmail(item.email || '');
-    setPhone(item.phone || '');
-    setOfficeRoom(item.officeRoom || '');
-    setOfficeHours(item.officeHours || '');
-    setNotes(item.description || '');
-    setContributorName(item.uploaderName || '');
-    setStudentId(item.studentId || '');
+    setInstitution(item.institution || '');
+    setDetails(item.description || '');
     setError('');
     setModalOpen(true);
   };
@@ -159,58 +149,54 @@ export function TeachersView({
   };
 
   const handleSubmit = async () => {
+    if (!isSignedIn && !editingItem) {
+      setError('Please sign in first to add a teacher.');
+      return;
+    }
     if (!name.trim()) {
       setError('Please enter the teacher name.');
       return;
     }
     if (!designation.trim()) {
-      setError('Please enter the teacher designation (e.g., Assistant Professor).');
+      setError('Please enter the designation.');
       return;
     }
     setError('');
     setSaving(true);
     try {
       const safeContributor =
-        contributorName.trim() ||
         authUser?.displayName ||
         (role === 'admin' ? 'Admin' : 'Student');
 
       if (editingItem && onUpdateItem) {
         await onUpdateItem({
           ...editingItem,
-          courseId: courseId || undefined,
           title: name.trim(),
           designation: designation.trim(),
           department: department.trim() || undefined,
-          email: email.trim() || undefined,
-          phone: phone.trim() || undefined,
-          officeRoom: officeRoom.trim() || undefined,
-          officeHours: officeHours.trim() || undefined,
-          description: notes.trim(),
-          uploaderName: safeContributor,
-          studentId: studentId.trim() || undefined,
+          institution: institution.trim() || undefined,
+          description: details.trim(),
         });
         onToast(`Updated "${name.trim()}".`);
       } else {
+        if (!authUser?.uid) {
+          setError('Please sign in first to add a teacher.');
+          return;
+        }
         await onCreateItem({
           kind: 'teacher',
           semesterId: currentSemesterId,
-          courseId: courseId || undefined,
           title: name.trim(),
-          description: notes.trim(),
+          designation: designation.trim(),
+          department: department.trim() || undefined,
+          institution: institution.trim() || undefined,
+          description: details.trim(),
           fileType: 'LINK',
           sizeLabel: 'Profile',
           url: '',
-          designation: designation.trim(),
-          department: department.trim() || undefined,
-          email: email.trim() || undefined,
-          phone: phone.trim() || undefined,
-          officeRoom: officeRoom.trim() || undefined,
-          officeHours: officeHours.trim() || undefined,
           uploaderName: safeContributor,
-          uploaderEmail: authUser?.email || undefined,
-          uploaderUid: authUser?.uid || 'guest',
-          studentId: studentId.trim() || undefined,
+          uploaderEmail: authUser.email || undefined,
+          uploaderUid: authUser.uid,
           deleted: false,
         });
         onToast(`Added "${name.trim()}" to Teachers Directory.`);
@@ -232,7 +218,7 @@ export function TeachersView({
             Teachers Directory
           </h1>
           <p className="text-[0.8438rem] text-[var(--hub-text-muted)] mt-0.5">
-            Faculty designations, contact numbers, emails, and office hours — open for students to contribute and keep updated.
+            Faculty names, designations, departments, institutions, and details. Sign in to add faculty members.
           </p>
         </div>
 
@@ -240,8 +226,8 @@ export function TeachersView({
           onClick={openCreateModal}
           className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--hub-accent)] text-white text-[0.8125rem] font-semibold hover:bg-[var(--hub-accent-hover)] whitespace-nowrap shrink-0"
         >
-          <Plus className="w-4 h-4" />
-          <span>Add Teacher</span>
+          {isSignedIn ? <Plus className="w-4 h-4" /> : <LogIn className="w-4 h-4" />}
+          <span>{isSignedIn ? 'Add Teacher' : 'Sign in to Add Teacher'}</span>
         </RippleButton>
       </div>
 
@@ -253,7 +239,7 @@ export function TeachersView({
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search teacher, designation, room, course..."
+              placeholder="Search name, designation, department, institution..."
               aria-label="Search teachers"
               className="w-full pl-9 pr-3.5 py-2 glass-input rounded-xl text-[0.8438rem] focus:outline-none focus:ring-2 focus:ring-[var(--hub-accent)]/30"
             />
@@ -263,20 +249,24 @@ export function TeachersView({
           </span>
         </div>
 
-        <UnderlineTabs
-          ariaLabel="Filter teachers by course"
-          value={courseFilter}
-          onChange={setCourseFilter}
-          options={[
-            { id: 'all', label: 'All Teachers', count: items.filter((i) => !i.deleted && i.kind === 'teacher').length },
-            { id: 'general', label: 'General', count: items.filter((i) => !i.deleted && i.kind === 'teacher' && !i.courseId).length },
-            ...semCourses.map((c) => ({
-              id: c.id,
-              label: c.shortLabel,
-              count: items.filter((i) => !i.deleted && i.kind === 'teacher' && i.courseId === c.id).length,
-            })),
-          ]}
-        />
+        {semCourses.some((c) => items.some((i) => !i.deleted && i.kind === 'teacher' && i.courseId === c.id)) && (
+          <UnderlineTabs
+            ariaLabel="Filter teachers by course"
+            value={courseFilter}
+            onChange={setCourseFilter}
+            options={[
+              { id: 'all', label: 'All Teachers', count: items.filter((i) => !i.deleted && i.kind === 'teacher').length },
+              { id: 'general', label: 'General', count: items.filter((i) => !i.deleted && i.kind === 'teacher' && !i.courseId).length },
+              ...semCourses
+                .filter((c) => items.some((i) => !i.deleted && i.kind === 'teacher' && i.courseId === c.id))
+                .map((c) => ({
+                  id: c.id,
+                  label: c.shortLabel,
+                  count: items.filter((i) => !i.deleted && i.kind === 'teacher' && i.courseId === c.id).length,
+                })),
+            ]}
+          />
+        )}
 
         {teachers.length === 0 ? (
           <div className="py-12 text-center">
@@ -285,7 +275,7 @@ export function TeachersView({
               No teacher details listed yet
             </p>
             <p className="text-[0.8125rem] text-[var(--hub-text-muted)] mt-1">
-              Students and Admin can add faculty designations, emails, phone numbers, and room details.
+              Sign in with your account to add faculty details.
             </p>
           </div>
         ) : (
@@ -326,13 +316,22 @@ export function TeachersView({
                       </div>
 
                       <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[0.7813rem] text-[var(--hub-text-muted)]">
-                        {course && (
-                          <span className="font-semibold text-[var(--hub-text)]/80">
-                            {course.name} ({course.code})
+                        {t.department && <span>{t.department}</span>}
+                        {t.department && t.institution && <span aria-hidden="true">·</span>}
+                        {t.institution && (
+                          <span className="inline-flex items-center gap-1 font-medium text-[var(--hub-text)]/85">
+                            <Landmark className="w-3 h-3 shrink-0" />
+                            {t.institution}
                           </span>
                         )}
-                        {course && t.department && <span aria-hidden="true">·</span>}
-                        {t.department && <span>{t.department}</span>}
+                        {course && (
+                          <>
+                            {(t.department || t.institution) && <span aria-hidden="true">·</span>}
+                            <span className="font-semibold text-[var(--hub-text)]/80">
+                              {course.name} ({course.code})
+                            </span>
+                          </>
+                        )}
                         {t.officeRoom && (
                           <>
                             <span aria-hidden="true">·</span>
@@ -352,6 +351,12 @@ export function TeachersView({
                           </>
                         )}
                       </div>
+
+                      {t.description && (
+                        <p className="mt-1 text-[0.8125rem] text-[var(--hub-text-muted)] leading-relaxed whitespace-pre-wrap">
+                          {t.description}
+                        </p>
+                      )}
 
                       <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.7813rem]">
                         {t.email && (
@@ -397,12 +402,6 @@ export function TeachersView({
                           Added by {t.uploaderName}
                         </span>
                       </div>
-
-                      {t.description && (
-                        <p className="mt-1 text-[0.7813rem] text-[var(--hub-text-muted)] leading-relaxed">
-                          {t.description}
-                        </p>
-                      )}
                     </div>
                   </div>
 
@@ -435,15 +434,15 @@ export function TeachersView({
         )}
       </section>
 
-      {/* Add / Edit Teacher Modal */}
+      {/* Add / Edit Teacher Modal — strictly 5 fields */}
       <ModalSheet
         open={modalOpen}
         onClose={() => {
           setModalOpen(false);
           resetForm();
         }}
-        title={editingItem ? 'Edit Teacher Details' : 'Contribute Teacher Details'}
-        subtitle="No login required — share accurate faculty designations and contact details for classmates."
+        title={editingItem ? 'Edit Teacher' : 'Add Teacher'}
+        subtitle="Enter the faculty member's name, designation, department, institution, and details."
         footer={
           <div className="flex justify-end gap-2">
             <RippleButton
@@ -465,194 +464,71 @@ export function TeachersView({
           </div>
         }
       >
-        <div className="flex flex-col gap-4">
-          {/* Section 1: Name */}
-          <div className="rounded-2xl border border-[var(--hub-border)] bg-[var(--hub-surface-soft)]/60 p-3.5 space-y-3">
-            <h3 className="text-[0.75rem] font-bold uppercase tracking-wider text-[var(--hub-accent)]">
-              1. Name
-            </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label className="block">
-                <span className="text-[0.8125rem] font-semibold text-[var(--hub-text)]">Full Name *</span>
-                <input
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g., Dr. Rahman Hossain"
-                  className="mt-1 w-full px-3.5 py-2 glass-input rounded-xl text-[0.8438rem]"
-                />
-              </label>
-              <label className="block">
-                <span className="text-[0.8125rem] font-semibold text-[var(--hub-text)]">Designation *</span>
-                <input
-                  type="text"
-                  value={designation}
-                  onChange={(e) => setDesignation(e.target.value)}
-                  placeholder="e.g., Assistant Professor"
-                  className="mt-1 w-full px-3.5 py-2 glass-input rounded-xl text-[0.8438rem]"
-                />
-              </label>
-            </div>
-          </div>
+        <div className="flex flex-col gap-3.5">
+          <label className="block">
+            <span className="text-[0.8125rem] font-semibold text-[var(--hub-text)]">
+              Teacher Name *
+            </span>
+            <input
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="e.g., Dr. Rahman Hossain"
+              className="mt-1 w-full px-3.5 py-2 glass-input rounded-xl text-[0.8438rem]"
+            />
+          </label>
 
-          {/* Section 2: Course */}
-          <div className="rounded-2xl border border-[var(--hub-border)] bg-[var(--hub-surface-soft)]/60 p-3.5 space-y-3">
-            <h3 className="text-[0.75rem] font-bold uppercase tracking-wider text-[var(--hub-accent)]">
-              2. Course
-            </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label className="block">
-                <span className="text-[0.8125rem] font-semibold text-[var(--hub-text)]">Assigned Course</span>
-                <select
-                  value={courseId}
-                  onChange={(e) => setCourseId(e.target.value)}
-                  className="mt-1 w-full px-3 py-2 glass-input rounded-xl text-[0.8438rem]"
-                >
-                  <option value="">General / Multiple Courses</option>
-                  {courses.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} ({c.code})
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {onAddGlobalCourse && (
-                <div className="block">
-                  <span className="text-[0.8125rem] font-semibold text-[var(--hub-text)]">
-                    Or Add New Course (syncs everywhere)
-                  </span>
-                  <div className="mt-1 flex gap-1.5">
-                    <input
-                      type="text"
-                      value={newCourseName}
-                      onChange={(e) => setNewCourseName(e.target.value)}
-                      placeholder="e.g., Soil Microbiology"
-                      className="flex-1 min-w-0 px-3 py-2 glass-input rounded-xl text-[0.8438rem]"
-                    />
-                    <button
-                      type="button"
-                      disabled={addingCourse || !newCourseName.trim()}
-                      onClick={async () => {
-                        if (!newCourseName.trim()) return;
-                        setAddingCourse(true);
-                        try {
-                          const createdId = await onAddGlobalCourse(newCourseName.trim());
-                          if (createdId) {
-                            setCourseId(createdId);
-                            setNewCourseName('');
-                          }
-                        } finally {
-                          setAddingCourse(false);
-                        }
-                      }}
-                      className="cursor-pointer px-3 py-2 rounded-xl bg-[var(--hub-accent)] text-white text-[0.7813rem] font-semibold disabled:opacity-40 whitespace-nowrap"
-                    >
-                      + Add
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
+          <label className="block">
+            <span className="text-[0.8125rem] font-semibold text-[var(--hub-text)]">
+              Designation *
+            </span>
+            <input
+              type="text"
+              value={designation}
+              onChange={(e) => setDesignation(e.target.value)}
+              placeholder="e.g., Assistant Professor"
+              className="mt-1 w-full px-3.5 py-2 glass-input rounded-xl text-[0.8438rem]"
+            />
+          </label>
 
-          {/* Section 3: Details */}
-          <div className="rounded-2xl border border-[var(--hub-border)] bg-[var(--hub-surface-soft)]/60 p-3.5 space-y-3">
-            <h3 className="text-[0.75rem] font-bold uppercase tracking-wider text-[var(--hub-accent)]">
-              3. Details
-            </h3>
-            <label className="block">
-              <span className="text-[0.8125rem] font-semibold text-[var(--hub-text)]">Department</span>
-              <input
-                type="text"
-                value={department}
-                onChange={(e) => setDepartment(e.target.value)}
-                placeholder="Department of Agricultural Science"
-                className="mt-1 w-full px-3.5 py-2 glass-input rounded-xl text-[0.8438rem]"
-              />
-            </label>
+          <label className="block">
+            <span className="text-[0.8125rem] font-semibold text-[var(--hub-text)]">
+              Department
+            </span>
+            <input
+              type="text"
+              value={department}
+              onChange={(e) => setDepartment(e.target.value)}
+              placeholder="e.g., Department of Agricultural Science"
+              className="mt-1 w-full px-3.5 py-2 glass-input rounded-xl text-[0.8438rem]"
+            />
+          </label>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label className="block">
-                <span className="text-[0.8125rem] font-semibold text-[var(--hub-text)]">Email</span>
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="teacher@diu.edu.bd"
-                  className="mt-1 w-full px-3.5 py-2 glass-input rounded-xl text-[0.8438rem]"
-                />
-              </label>
-              <label className="block">
-                <span className="text-[0.8125rem] font-semibold text-[var(--hub-text)]">Phone Number</span>
-                <input
-                  type="tel"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="01XXXXXXXXX"
-                  className="mt-1 w-full px-3.5 py-2 glass-input rounded-xl text-[0.8438rem]"
-                />
-              </label>
-            </div>
+          <label className="block">
+            <span className="text-[0.8125rem] font-semibold text-[var(--hub-text)]">
+              Institution
+            </span>
+            <input
+              type="text"
+              value={institution}
+              onChange={(e) => setInstitution(e.target.value)}
+              placeholder="e.g., Daffodil International University"
+              className="mt-1 w-full px-3.5 py-2 glass-input rounded-xl text-[0.8438rem]"
+            />
+          </label>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label className="block">
-                <span className="text-[0.8125rem] font-semibold text-[var(--hub-text)]">Office Room</span>
-                <input
-                  type="text"
-                  value={officeRoom}
-                  onChange={(e) => setOfficeRoom(e.target.value)}
-                  placeholder="e.g., AB4-512"
-                  className="mt-1 w-full px-3.5 py-2 glass-input rounded-xl text-[0.8438rem]"
-                />
-              </label>
-              <label className="block">
-                <span className="text-[0.8125rem] font-semibold text-[var(--hub-text)]">Counseling / Office Hours</span>
-                <input
-                  type="text"
-                  value={officeHours}
-                  onChange={(e) => setOfficeHours(e.target.value)}
-                  placeholder="e.g., Sun–Tue, 10 AM – 1 PM"
-                  className="mt-1 w-full px-3.5 py-2 glass-input rounded-xl text-[0.8438rem]"
-                />
-              </label>
-            </div>
-
-            <label className="block">
-              <span className="text-[0.8125rem] font-semibold text-[var(--hub-text)]">Additional Notes</span>
-              <textarea
-                rows={2}
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Lab group, preferred contact method, etc."
-                className="mt-1 w-full px-3.5 py-2 glass-input rounded-xl text-[0.8438rem]"
-              />
-            </label>
-
-            {!authUser && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="block">
-                  <span className="text-[0.8125rem] font-semibold text-[var(--hub-text)]">Your Name</span>
-                  <input
-                    type="text"
-                    value={contributorName}
-                    onChange={(e) => setContributorName(e.target.value)}
-                    placeholder="Optional"
-                    className="mt-1 w-full px-3.5 py-2 glass-input rounded-xl text-[0.8438rem]"
-                  />
-                </label>
-                <label className="block">
-                  <span className="text-[0.8125rem] font-semibold text-[var(--hub-text)]">Student ID</span>
-                  <input
-                    type="text"
-                    value={studentId}
-                    onChange={(e) => setStudentId(e.target.value)}
-                    placeholder="Optional"
-                    className="mt-1 w-full px-3.5 py-2 glass-input rounded-xl text-[0.8438rem]"
-                  />
-                </label>
-              </div>
-            )}
-          </div>
+          <label className="block">
+            <span className="text-[0.8125rem] font-semibold text-[var(--hub-text)]">
+              Details
+            </span>
+            <textarea
+              rows={4}
+              value={details}
+              onChange={(e) => setDetails(e.target.value)}
+              placeholder="Email, phone, room number, counseling hours, courses, or other details..."
+              className="mt-1 w-full px-3.5 py-2 glass-input rounded-xl text-[0.8438rem]"
+            />
+          </label>
 
           {error && <p className="text-[0.8125rem] text-[var(--hub-red)] font-medium">{error}</p>}
         </div>

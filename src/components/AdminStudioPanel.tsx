@@ -196,6 +196,7 @@ export function AdminStudioPanel({
         allowStudentContributions: draft.allowStudentContributions !== false,
         allowStudentComments: draft.allowStudentComments !== false,
         allowStudentDirectNotices: draft.allowStudentDirectNotices !== false,
+        allowStudentTabEditing: Boolean(draft.allowStudentTabEditing),
         defaultNoticeView: resolveDefaultNoticeView(draft.defaultNoticeView),
         showCourseCodeOnNotices: Boolean(draft.showCourseCodeOnNotices),
         glassOpacity: resolveGlassOpacity(draft.glassOpacity),
@@ -733,11 +734,14 @@ export function AdminStudioPanel({
               { key: 'allowStudentContributions', label: 'Allow Student Submissions' },
               { key: 'allowStudentComments', label: 'Allow Student Comments' },
               { key: 'allowStudentDirectNotices', label: 'Students Post Notices Live' },
+              { key: 'allowStudentTabEditing', label: 'Students Add, Delete & Reorder Tabs' },
               { key: 'showCourseCodeOnNotices', label: 'Show Course Code on Notices' },
             ] as const
           ).map((toggle) => {
             const checked =
-              toggle.key === 'showWelcomeBanner' || toggle.key === 'showCourseCodeOnNotices'
+              toggle.key === 'showWelcomeBanner' ||
+              toggle.key === 'showCourseCodeOnNotices' ||
+              toggle.key === 'allowStudentTabEditing'
                 ? Boolean(draft[toggle.key])
                 : draft[toggle.key] !== false;
             return (

@@ -1297,35 +1297,43 @@ export function CoursesView({
                       }
                     : undefined
               }
-              onDeleteTab={(id) => {
-                if (customResourceTabs.some((t) => t.id === id)) {
-                  onUpdateCustomResourceTabs?.(customResourceTabs.filter((t) => t.id !== id));
-                  if (resourceFilter === id) setResourceFilter('all');
-                } else {
-                  onDeleteCourse?.(id);
-                  if (resourceFilter === id) setResourceFilter('all');
-                }
-              }}
-              onReorderTabs={(next) => {
-                const courseIds = new Set(semCourses.map((c) => c.id));
-                const nextCourses: Course[] = [];
-                const nextCustom: CustomTabDef[] = [];
-                for (const item of next) {
-                  if (item.id === 'general') continue;
-                  if (courseIds.has(item.id)) {
-                    const found = semCourses.find((c) => c.id === item.id);
-                    if (found) nextCourses.push(found);
-                  } else {
-                    nextCustom.push(item);
-                  }
-                }
-                if (onReorderCourses && nextCourses.length === semCourses.length) {
-                  onReorderCourses(nextCourses.map((c, i) => ({ ...c, order: i })));
-                }
-                if (onUpdateCustomResourceTabs && nextCustom.length !== 0) {
-                  onUpdateCustomResourceTabs(nextCustom);
-                }
-              }}
+              onDeleteTab={
+                onUpdateCustomResourceTabs || onDeleteCourse
+                  ? (id) => {
+                      if (customResourceTabs.some((t) => t.id === id)) {
+                        onUpdateCustomResourceTabs?.(customResourceTabs.filter((t) => t.id !== id));
+                        if (resourceFilter === id) setResourceFilter('all');
+                      } else {
+                        onDeleteCourse?.(id);
+                        if (resourceFilter === id) setResourceFilter('all');
+                      }
+                    }
+                  : undefined
+              }
+              onReorderTabs={
+                onUpdateCustomResourceTabs || onReorderCourses
+                  ? (next) => {
+                      const courseIds = new Set(semCourses.map((c) => c.id));
+                      const nextCourses: Course[] = [];
+                      const nextCustom: CustomTabDef[] = [];
+                      for (const item of next) {
+                        if (item.id === 'general') continue;
+                        if (courseIds.has(item.id)) {
+                          const found = semCourses.find((c) => c.id === item.id);
+                          if (found) nextCourses.push(found);
+                        } else {
+                          nextCustom.push(item);
+                        }
+                      }
+                      if (onReorderCourses && nextCourses.length === semCourses.length) {
+                        onReorderCourses(nextCourses.map((c, i) => ({ ...c, order: i })));
+                      }
+                      if (onUpdateCustomResourceTabs && nextCustom.length !== 0) {
+                        onUpdateCustomResourceTabs(nextCustom);
+                      }
+                    }
+                  : undefined
+              }
             />
           </div>
           <label className="inline-flex items-center gap-1.5 text-[0.75rem] text-[var(--hub-text-muted)] shrink-0 ml-auto">

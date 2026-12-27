@@ -72,6 +72,7 @@ export function createSeedState(nowMs = Date.now()): HubState {
       ambientGlow: 72,
       cardRadius: 'rounded',
       allowStudentDirectNotices: true,
+      allowStudentTabEditing: false,
       defaultNoticeView: 'list',
       showCourseCodeOnNotices: false,
     },

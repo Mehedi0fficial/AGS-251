@@ -83,19 +83,22 @@ service cloud.firestore {
 
     function isValidHubSettings(s) {
       return s is map
+        && s.size() <= 45
         && s.keys().hasAll(['brandLine1', 'brandLine2', 'fontFamily', 'accentColor', 'density', 'avatarInitial', 'quickTipText'])
-        && s.keys().hasOnly([
+        && s.keys().removeAll([
           'brandLine1', 'brandLine2', 'welcomeHeadingLine1', 'welcomeHeadingLine2',
           'welcomeSubtitle', 'showWelcomeBanner', 'showQuickAccess', 'showFeaturedResources',
           'allowStudentContributions', 'allowStudentComments', 'footerText',
           'logoUrl', 'bannerImageUrl', 'fontFamily', 'accentColor', 'density',
-          'themeMode', 'uiStyle', 'uiScale', 'textScale', 'avatarInitial', 'quickTipText',
+          'themeMode', 'uiStyle', 'uiScale', 'textScale', 'avatarInitial', 'quickTipText'
+        ]).removeAll([
           'driveFolderId', 'driveFolderName', 'studentUploadEndpoint', 'maxDriveFileMb',
           'glassOpacity', 'glassBlur', 'glassBorderStrength', 'ambientGlow',
-          'cardRadius', 'allowStudentDirectNotices', 'defaultNoticeView', 'showCourseCodeOnNotices',
+          'cardRadius', 'allowStudentDirectNotices', 'allowStudentTabEditing',
+          'defaultNoticeView', 'showCourseCodeOnNotices',
           'showRecentlyViewed', 'recentlyViewedTitle', 'recentlyViewedPosition',
           'trashRetentionDays', 'storageLimitMb', 'customTabs'
-        ])
+        ]).size() == 0
         && s.brandLine1 is string && s.brandLine1.size() <= 80
         && s.brandLine2 is string && s.brandLine2.size() <= 80
         && s.fontFamily is string && s.fontFamily.size() <= 40
@@ -119,6 +122,7 @@ service cloud.firestore {
         && isOptBool(s, 'allowStudentContributions')
         && isOptBool(s, 'allowStudentComments')
         && isOptBool(s, 'allowStudentDirectNotices')
+        && isOptBool(s, 'allowStudentTabEditing')
         && isOptBool(s, 'showCourseCodeOnNotices')
         && isOptBool(s, 'showRecentlyViewed')
         && (!('themeMode' in s) || s.themeMode in ['light', 'dark', 'system'])
@@ -357,16 +361,19 @@ service cloud.firestore {
     }
 
     function isValidHubItem(data, docId) {
-      return data.keys().hasAll(['id', 'kind', 'semesterId', 'title', 'description', 'fileType', 'sizeLabel', 'url', 'uploaderName', 'uploaderUid', 'createdAt'])
-        && data.keys().hasOnly([
+      return data.size() <= 45
+        && data.keys().hasAll(['id', 'kind', 'semesterId', 'title', 'description', 'fileType', 'sizeLabel', 'url', 'uploaderName', 'uploaderUid', 'createdAt'])
+        && data.keys().removeAll([
           'id', 'kind', 'semesterId', 'courseId', 'title', 'description', 'fileType', 'sizeLabel',
           'sizeBytes', 'fileHash', 'downloadCount', 'storageAccountId', 'storageAccountEmail', 'folderName',
           'url', 'downloadUrl', 'driveFileId', 'thumbnailUrl', 'storageProvider',
-          'dataContent', 'fileName', 'mimeType', 'examType', 'examYear', 'eventName', 'recordedDate',
-          'designation', 'department', 'email', 'phone', 'officeRoom', 'officeHours',
+          'dataContent', 'fileName', 'mimeType'
+        ]).removeAll([
+          'examType', 'examYear', 'eventName', 'recordedDate',
+          'designation', 'department', 'institution', 'email', 'phone', 'officeRoom', 'officeHours',
           'uploaderName', 'uploaderEmail', 'uploaderUid', 'studentId', 'createdAt', 'expiresAt',
           'deleted', 'deletedAt', 'deletedByUid', 'deletedByName'
-        ])
+        ]).size() == 0
         && isValidId(data.id)
         && data.id == docId
         && data.kind is string && data.kind in ['note', 'suggestion', 'question', 'recording', 'docbox', 'photo', 'teacher']
@@ -396,6 +403,7 @@ service cloud.firestore {
         && isOptString(data, 'recordedDate', 32)
         && isOptString(data, 'designation', 120)
         && isOptString(data, 'department', 120)
+        && isOptString(data, 'institution', 160)
         && isOptString(data, 'email', 160)
         && isOptString(data, 'phone', 40)
         && isOptString(data, 'officeRoom', 80)
@@ -576,19 +584,26 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Semesters (Public read; direct create/update/delete/reorder/archive requested by user)
+    // Semesters (Public read; archiving and deleting strictly Admin-only)
     match /semesters/{semesterId} {
       allow get: if isValidId(semesterId);
       allow list: if true;
-      allow create: if isValidId(semesterId) && isValidSemester(incoming(), semesterId);
+      allow create: if isValidId(semesterId) && isValidSemester(incoming(), semesterId)
+        && (isAdmin() || incoming().status == 'active');
       allow update: if isValidId(semesterId) && isValidSemester(incoming(), semesterId)
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'status', 'order']);
-      allow delete: if isValidId(semesterId);
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'status', 'order']))
+          || (
+            incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'order'])
+          )
+        );
+      allow delete: if isValidId(semesterId) && isAdmin();
     }
 
-    // Courses (Public read; direct create/update/delete/reorder requested by user for cross-tab sync)
+    // Courses (Public read; deleting strictly Admin-only)
     match /courses/{courseId} {
       allow get: if isValidId(courseId);
       allow list: if true;
@@ -596,7 +611,7 @@ service cloud.firestore {
       allow update: if isValidId(courseId) && isValidCourse(incoming(), courseId)
         && incoming().id == existing().id
         && incoming().diff(existing()).affectedKeys().hasOnly(['semesterId', 'name', 'code', 'shortLabel', 'tone', 'instructor', 'credits', 'description', 'order']);
-      allow delete: if isValidId(courseId);
+      allow delete: if isValidId(courseId) && isAdmin();
     }
 
     // Notices (Public read; verified logged-in students & Admin can create, edit, complete, and soft-delete to Admin Trashbox; pin/archive/restore/hard-delete Admin-only)
@@ -680,7 +695,7 @@ service cloud.firestore {
               'sizeBytes', 'fileHash', 'storageAccountId', 'storageAccountEmail', 'folderName',
               'url', 'downloadUrl', 'driveFileId', 'storageProvider',
               'dataContent', 'fileName', 'mimeType', 'uploadedBy', 'featured',
-              'frequent', 'quickShare', 'expiresAt', 'deleted', 'deletedAt', 'deletedByUid', 'deletedByName'
+              'frequent', 'quickShare', 'expiresAt'
             ])
           )
           || (
@@ -780,6 +795,10 @@ service cloud.firestore {
       allow create: if isValidId(itemId)
         && isValidHubItem(incoming(), itemId)
         && (
+          incoming().kind != 'teacher'
+          || (isVerified() && incoming().uploaderUid == request.auth.uid)
+        )
+        && (
           isAdmin()
           || (!('deleted' in incoming()) || incoming().deleted == false)
         );
@@ -792,27 +811,30 @@ service cloud.firestore {
         && (
           (
             isAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly([
+            && incoming().diff(existing()).affectedKeys().removeAll([
               'semesterId', 'courseId', 'title', 'description', 'fileType', 'sizeLabel',
               'sizeBytes', 'fileHash', 'downloadCount', 'storageAccountId', 'storageAccountEmail', 'folderName',
               'url', 'downloadUrl', 'driveFileId', 'thumbnailUrl', 'storageProvider',
-              'dataContent', 'fileName', 'mimeType', 'examType', 'examYear', 'eventName', 'recordedDate',
-              'designation', 'department', 'email', 'phone', 'officeRoom', 'officeHours',
+              'dataContent', 'fileName', 'mimeType'
+            ]).removeAll([
+              'examType', 'examYear', 'eventName', 'recordedDate',
+              'designation', 'department', 'institution', 'email', 'phone', 'officeRoom', 'officeHours',
               'uploaderName', 'uploaderEmail', 'studentId', 'expiresAt',
               'deleted', 'deletedAt', 'deletedByUid', 'deletedByName'
-            ])
+            ]).size() == 0
           )
           || (
             (!('deleted' in existing()) || existing().deleted != true)
-            && incoming().diff(existing()).affectedKeys().hasOnly([
+            && incoming().diff(existing()).affectedKeys().removeAll([
               'semesterId', 'courseId', 'title', 'description', 'fileType', 'sizeLabel',
               'sizeBytes', 'fileHash', 'storageAccountId', 'storageAccountEmail', 'folderName',
               'url', 'downloadUrl', 'driveFileId', 'thumbnailUrl', 'storageProvider',
-              'dataContent', 'fileName', 'mimeType', 'examType', 'examYear', 'eventName', 'recordedDate',
-              'designation', 'department', 'email', 'phone', 'officeRoom', 'officeHours',
-              'uploaderName', 'uploaderEmail', 'studentId', 'expiresAt',
-              'deleted', 'deletedAt', 'deletedByUid', 'deletedByName'
-            ])
+              'dataContent', 'fileName', 'mimeType'
+            ]).removeAll([
+              'examType', 'examYear', 'eventName', 'recordedDate',
+              'designation', 'department', 'institution', 'email', 'phone', 'officeRoom', 'officeHours',
+              'uploaderName', 'uploaderEmail', 'studentId', 'expiresAt'
+            ]).size() == 0
           )
           || (
             incoming().diff(existing()).affectedKeys().hasOnly(['downloadCount'])
@@ -825,8 +847,7 @@ service cloud.firestore {
         );
       allow delete: if isValidId(itemId) && (
         isAdmin()
-        || existing().kind == 'docbox'
-        || (isVerified() && existing().uploaderUid == request.auth.uid)
+        || (existing().kind == 'teacher' && isVerified() && existing().uploaderUid == request.auth.uid)
       );
     }
 

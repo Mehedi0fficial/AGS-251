@@ -232,6 +232,7 @@ export interface HubItem {
   recordedDate?: string;
   designation?: string;
   department?: string;
+  institution?: string;
   email?: string;
   phone?: string;
   officeRoom?: string;
@@ -340,6 +341,7 @@ export interface SiteSettings {
   ambientGlow?: number;
   cardRadius?: CardRadius;
   allowStudentDirectNotices?: boolean;
+  allowStudentTabEditing?: boolean;
   defaultNoticeView?: NoticeViewMode;
   showCourseCodeOnNotices?: boolean;
   showRecentlyViewed?: boolean;

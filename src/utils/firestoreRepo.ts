@@ -201,6 +201,7 @@ function sanitizeHubItem(item: HubItem): HubItem {
     recordedDate: item.recordedDate ? item.recordedDate.trim().slice(0, 32) : undefined,
     designation: item.designation ? item.designation.trim().slice(0, 120) : undefined,
     department: item.department ? item.department.trim().slice(0, 120) : undefined,
+    institution: item.institution ? item.institution.trim().slice(0, 160) : undefined,
     email: item.email ? item.email.trim().slice(0, 160) : undefined,
     phone: item.phone ? item.phone.trim().slice(0, 40) : undefined,
     officeRoom: item.officeRoom ? item.officeRoom.trim().slice(0, 80) : undefined,
@@ -325,6 +326,7 @@ function sanitizeMeta(meta: HubMetaDoc): HubMetaDoc {
       cardRadius:
         s.cardRadius === 'sharp' || s.cardRadius === 'pill' ? s.cardRadius : 'rounded',
       allowStudentDirectNotices: s.allowStudentDirectNotices !== false,
+      allowStudentTabEditing: Boolean(s.allowStudentTabEditing),
       defaultNoticeView: s.defaultNoticeView === 'timeline' ? 'timeline' : 'list',
       showCourseCodeOnNotices: Boolean(s.showCourseCodeOnNotices),
       showRecentlyViewed: s.showRecentlyViewed !== false,

@@ -392,8 +392,7 @@ export function QuestionBankView({
     }
   };
 
-  const canDelete = (it: HubItem) =>
-    isAdmin || isRealAdmin || (Boolean(authUser?.uid) && it.uploaderUid === authUser?.uid);
+  const canDelete = (_it: HubItem) => isAdmin;
 
   const handleOpen = (it: HubItem) => {
     const status = downloadResourceItem({
@@ -576,33 +575,41 @@ export function QuestionBankView({
                   }
                 : undefined
           }
-          onDeleteTab={(id) => {
-            if (customTabs.some((t) => t.id === id)) {
-              onUpdateCustomTabs?.(customTabs.filter((t) => t.id !== id));
-            } else {
-              onDeleteCourse?.(id);
-            }
-            if (courseFilter === id) setCourseFilter('all');
-          }}
-          onReorderTabs={(next) => {
-            const courseIds = new Set(courses.map((c) => c.id));
-            const nextCourses: Course[] = [];
-            const nextCustom: CustomTabDef[] = [];
-            for (const item of next) {
-              if (courseIds.has(item.id)) {
-                const found = courses.find((c) => c.id === item.id);
-                if (found) nextCourses.push(found);
-              } else {
-                nextCustom.push(item);
-              }
-            }
-            if (onReorderCourses && nextCourses.length === courses.length) {
-              onReorderCourses(nextCourses.map((c, i) => ({ ...c, order: i })));
-            }
-            if (onUpdateCustomTabs && nextCustom.length !== 0) {
-              onUpdateCustomTabs(nextCustom);
-            }
-          }}
+          onDeleteTab={
+            onUpdateCustomTabs || onDeleteCourse
+              ? (id) => {
+                  if (customTabs.some((t) => t.id === id)) {
+                    onUpdateCustomTabs?.(customTabs.filter((t) => t.id !== id));
+                  } else {
+                    onDeleteCourse?.(id);
+                  }
+                  if (courseFilter === id) setCourseFilter('all');
+                }
+              : undefined
+          }
+          onReorderTabs={
+            onUpdateCustomTabs || onReorderCourses
+              ? (next) => {
+                  const courseIds = new Set(courses.map((c) => c.id));
+                  const nextCourses: Course[] = [];
+                  const nextCustom: CustomTabDef[] = [];
+                  for (const item of next) {
+                    if (courseIds.has(item.id)) {
+                      const found = courses.find((c) => c.id === item.id);
+                      if (found) nextCourses.push(found);
+                    } else {
+                      nextCustom.push(item);
+                    }
+                  }
+                  if (onReorderCourses && nextCourses.length === courses.length) {
+                    onReorderCourses(nextCourses.map((c, i) => ({ ...c, order: i })));
+                  }
+                  if (onUpdateCustomTabs && nextCustom.length !== 0) {
+                    onUpdateCustomTabs(nextCustom);
+                  }
+                }
+              : undefined
+          }
         />
         {onUpdateFolders && (
           <div className="pt-2 border-t border-[var(--hub-border)]">

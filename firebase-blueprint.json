@@ -239,6 +239,7 @@
         "recordedDate": { "type": "string", "maxLength": 32 },
         "designation": { "type": "string", "maxLength": 120 },
         "department": { "type": "string", "maxLength": 120 },
+        "institution": { "type": "string", "maxLength": 160 },
         "email": { "type": "string", "maxLength": 160 },
         "phone": { "type": "string", "maxLength": 40 },
         "officeRoom": { "type": "string", "maxLength": 80 },

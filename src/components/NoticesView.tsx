@@ -21,7 +21,6 @@ import {
   Pin,
   Plus,
   RotateCcw,
-  Sparkles,
   Trash2,
   Upload,
   UserCheck,
@@ -127,7 +126,6 @@ interface NoticesViewProps {
   onUpdateCustomTopTabs?: (tabs: CustomTabDef[]) => void;
   onAddGlobalCourse?: (name: string, tone?: PastelTone) => Promise<string | null>;
   onToggleNoticeComplete?: (notice: Notice) => void;
-  onLoadSampleNotices?: () => Promise<void>;
   onSignIn?: () => Promise<void>;
   onConnectDrive?: () => Promise<void>;
   onUploadDriveFile?: (file: File, onProgress: (pct: number) => void) => Promise<NoticeAttachment>;
@@ -171,7 +169,6 @@ export function NoticesView({
   onUpdateCustomTopTabs,
   onAddGlobalCourse,
   onToggleNoticeComplete,
-  onLoadSampleNotices,
   onSignIn,
   onConnectDrive,
   onUploadDriveFile,
@@ -219,7 +216,6 @@ export function NoticesView({
   const [dwCourseId, setDwCourseId] = useState<string>('all');
   const [dwCoursesOpen, setDwCoursesOpen] = useState(false);
   const [universalExpanded, setUniversalExpanded] = useState(false);
-  const [loadingSamples, setLoadingSamples] = useState(false);
   const [addingInlineCourse, setAddingInlineCourse] = useState(false);
   const [inlineCourseName, setInlineCourseName] = useState('');
 
@@ -1040,25 +1036,6 @@ export function NoticesView({
                   History <span className="tabular-nums opacity-80 ml-0.5">{dwHistoryPool.length}</span>
                 </button>
               </div>
-
-              {onLoadSampleNotices && (
-                <button
-                  type="button"
-                  disabled={loadingSamples}
-                  onClick={async () => {
-                    setLoadingSamples(true);
-                    try {
-                      await onLoadSampleNotices();
-                    } finally {
-                      setLoadingSamples(false);
-                    }
-                  }}
-                  className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[0.75rem] font-semibold border border-violet-300 dark:border-violet-500/40 bg-violet-50 dark:bg-violet-500/12 text-violet-700 dark:text-violet-300 hover:brightness-95 disabled:opacity-50"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>{loadingSamples ? 'Loading…' : 'Load sample notices'}</span>
-                </button>
-              )}
             </div>
 
             {/* Progressive Nested Filter Tree — next list appears after clicking its parent category */}
