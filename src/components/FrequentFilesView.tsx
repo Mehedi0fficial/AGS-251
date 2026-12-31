@@ -43,6 +43,7 @@ import type { FilePreviewTarget } from './FilePreviewModal';
 import { ModalSheet } from './ModalSheet';
 import { RippleButton } from './Ripple';
 import { UnderlineTabs } from './UnderlineTabs';
+import { UploadErrorAlert } from './UploadErrorAlert';
 import {
   FolderBar,
   MoveToFolderButton,
@@ -307,9 +308,11 @@ export function FrequentFilesView({
     }
 
     setError(
-      hasBridge
-        ? `Upload failed to reach Admin storage bridge. Paste a share link below or try a file under 450 KB.`
-        : 'Files up to 450 KB upload directly with no login. For larger files (150 MB+), paste a share link below.'
+      !authUser
+        ? 'Files over 450 KB require Google Drive upload. Please log in with Google to upload large files, or paste a share link below.'
+        : hasBridge
+          ? 'Upload failed to reach Admin storage bridge. Connect Google Drive, paste a share link below, or try a file under 450 KB.'
+          : 'Connect Google Drive to upload files over 450 KB, or paste a share link below.'
     );
   };
 
@@ -792,7 +795,11 @@ export function FrequentFilesView({
             />
           </label>
 
-          {error && <p className="text-[0.8125rem] text-[var(--hub-red)] font-medium">{error}</p>}
+          <UploadErrorAlert
+            message={error}
+            showSignIn={!authUser && /log in|sign in|450 KB|Drive/i.test(error)}
+            onSignIn={onSignIn}
+          />
         </div>
       </ModalSheet>
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
+  Camera,
   Check,
   CheckCircle2,
   Cloud,
@@ -11,11 +12,15 @@ import {
   FilePlus2,
   FolderOpen,
   HardDrive,
+  Image as ImageIcon,
   Layout,
   Loader2,
   Pencil,
+  RotateCcw,
   Save,
   Trash2,
+  Upload,
+  Users,
   X,
 } from 'lucide-react';
 import type {
@@ -36,6 +41,7 @@ import {
   FONT_STACKS,
   UI_SCALE_MAX,
   UI_SCALE_MIN,
+  compressBrandingImageToDataUrl,
   computeGlassCssVars,
   generateId,
   resolveAmbientGlow,
@@ -56,6 +62,7 @@ import {
   type BridgeCheckResult,
 } from '../utils/googleDrive';
 import { getDriveAccessToken, DEFAULT_MAX_DRIVE_FILE_MB } from '../firebase';
+import { BrandLockup } from './DiuCrest';
 import { PageNavIcon } from './Icons';
 import { RippleButton } from './Ripple';
 
@@ -128,6 +135,9 @@ export function AdminStudioPanel({
   };
   const [copiedScript, setCopiedScript] = useState(false);
   const [folderBusy, setFolderBusy] = useState(false);
+  const [savingBranding, setSavingBranding] = useState(false);
+  const logoUploadRef = useRef<HTMLInputElement>(null);
+  const chatPhotoUploadRef = useRef<HTMLInputElement>(null);
 
   // Page editor state
   const [editingPage, setEditingPage] = useState<CustomPage | null>(null);
@@ -175,6 +185,28 @@ export function AdminStudioPanel({
     };
   }, [settings]);
 
+  const handleSaveBranding = async () => {
+    setSavingBranding(true);
+    try {
+      const result = await onSaveGlobalSettings({
+        brandLine1: draft.brandLine1.trim() || 'Agricultural',
+        brandLine2: draft.brandLine2.trim() || 'Science 251',
+        brandSubtitle:
+          draft.brandSubtitle !== undefined ? draft.brandSubtitle.trim() : 'Academic Materials',
+        avatarInitial: draft.avatarInitial.trim().toUpperCase().slice(0, 2) || 'M',
+        logoUrl: draft.logoUrl.trim(),
+        chatName: (draft.chatName || '').trim(),
+        chatAvatarUrl: (draft.chatAvatarUrl || '').trim(),
+      });
+      if (result !== false) {
+        draftDirtyRef.current = false;
+        onToast('Website & Group Chat branding saved to Firebase.');
+      }
+    } finally {
+      setSavingBranding(false);
+    }
+  };
+
   const handleSaveDefaults = async (e: FormEvent) => {
     e.preventDefault();
     setSavingDefaults(true);
@@ -184,8 +216,12 @@ export function AdminStudioPanel({
       const result = await onSaveGlobalSettings({
         brandLine1: draft.brandLine1.trim() || 'Agricultural',
         brandLine2: draft.brandLine2.trim() || 'Science 251',
+        brandSubtitle:
+          draft.brandSubtitle !== undefined ? draft.brandSubtitle.trim() : 'Academic Materials',
         avatarInitial: draft.avatarInitial.trim().toUpperCase().slice(0, 2) || 'M',
         logoUrl: draft.logoUrl.trim(),
+        chatName: (draft.chatName || '').trim(),
+        chatAvatarUrl: (draft.chatAvatarUrl || '').trim(),
         bannerImageUrl: draft.bannerImageUrl.trim(),
         welcomeHeadingLine1: draft.welcomeHeadingLine1.trim(),
         welcomeHeadingLine2: draft.welcomeHeadingLine2.trim(),
@@ -309,6 +345,267 @@ export function AdminStudioPanel({
 
   return (
     <div className="space-y-5">
+      {/* Website Name, Custom Logo Upload & Group Chat Branding */}
+      <section id="branding-studio" className="hub-card rounded-[26px] p-5 md:p-6 space-y-5 scroll-mt-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <span className="w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 bg-[var(--hub-accent-soft)] text-[var(--hub-accent)]">
+              <ImageIcon className="w-5 h-5" />
+            </span>
+            <div>
+              <h2 className="text-[1.0938rem] font-bold text-[var(--hub-text)]">
+                Website Branding &amp; Group Chat Profile
+              </h2>
+              <p className="text-[0.8125rem] text-[var(--hub-text-muted)] mt-0.5">
+                Customize the website name, upload a custom website logo, and set the Group Chat name and profile photo for everyone.
+              </p>
+            </div>
+          </div>
+          <RippleButton
+            type="button"
+            disabled={savingBranding}
+            onClick={() => void handleSaveBranding()}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[var(--hub-accent)] text-white text-[0.8125rem] font-semibold hover:bg-[var(--hub-accent-hover)] disabled:opacity-60 whitespace-nowrap"
+          >
+            <Save className="w-4 h-4" />
+            <span>{savingBranding ? 'Saving…' : 'Save Branding'}</span>
+          </RippleButton>
+        </div>
+
+        {/* Hidden Image File Inputs */}
+        <input
+          ref={logoUploadRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={async (e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (!file) return;
+            const dataUrl = await compressBrandingImageToDataUrl(file, 256, 140_000);
+            if (!dataUrl) {
+              onToast('Could not process that logo image. Please choose a smaller PNG, JPG, or WebP.');
+              return;
+            }
+            updateDraft({ ...draft, logoUrl: dataUrl });
+            onToast('Custom website logo loaded — click Save Branding to publish.');
+          }}
+        />
+        <input
+          ref={chatPhotoUploadRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={async (e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (!file) return;
+            const dataUrl = await compressBrandingImageToDataUrl(file, 256, 140_000);
+            if (!dataUrl) {
+              onToast('Could not process that photo. Please choose a smaller PNG, JPG, or WebP.');
+              return;
+            }
+            updateDraft({ ...draft, chatAvatarUrl: dataUrl });
+            onToast('Group chat photo loaded — click Save Branding to publish.');
+          }}
+        />
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* Website Name & Custom Logo */}
+          <div className="rounded-2xl p-4 bg-[var(--hub-surface-soft)] border border-[var(--hub-border)] space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[0.8438rem] font-bold text-[var(--hub-text)]">
+                  Website Name &amp; Logo
+                </p>
+                <p className="text-[0.75rem] text-[var(--hub-text-muted)]">
+                  Shown in the sidebar, mobile header, browser tab, and About page.
+                </p>
+              </div>
+              <div className="px-3 py-2 rounded-xl bg-[var(--hub-surface-strong)] border border-[var(--hub-border)]">
+                <BrandLockup
+                  logoUrl={draft.logoUrl}
+                  brandLine1={draft.brandLine1}
+                  brandLine2={draft.brandLine2}
+                  brandSubtitle={draft.brandSubtitle}
+                  variant="sidebar"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <label className="block">
+                <span className="text-[0.75rem] font-semibold text-[var(--hub-text)]">
+                  Website Name (Line 1)
+                </span>
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={draft.brandLine1}
+                  onChange={(e) => updateDraft({ ...draft, brandLine1: e.target.value })}
+                  placeholder="Agricultural"
+                  className="mt-1 w-full px-3 py-2 glass-input rounded-xl text-[0.8438rem]"
+                />
+              </label>
+              <label className="block">
+                <span className="text-[0.75rem] font-semibold text-[var(--hub-text)]">
+                  Website Name (Line 2)
+                </span>
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={draft.brandLine2}
+                  onChange={(e) => updateDraft({ ...draft, brandLine2: e.target.value })}
+                  placeholder="Science 251"
+                  className="mt-1 w-full px-3 py-2 glass-input rounded-xl text-[0.8438rem]"
+                />
+              </label>
+              <label className="block">
+                <span className="text-[0.75rem] font-semibold text-[var(--hub-text)]">
+                  Tagline / Subtitle
+                </span>
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={draft.brandSubtitle !== undefined ? draft.brandSubtitle : 'Academic Materials'}
+                  onChange={(e) => updateDraft({ ...draft, brandSubtitle: e.target.value })}
+                  placeholder="Academic Materials"
+                  className="mt-1 w-full px-3 py-2 glass-input rounded-xl text-[0.8438rem]"
+                />
+              </label>
+              <label className="block">
+                <span className="text-[0.75rem] font-semibold text-[var(--hub-text)]">
+                  Badge Initial
+                </span>
+                <input
+                  type="text"
+                  maxLength={2}
+                  value={draft.avatarInitial}
+                  onChange={(e) => updateDraft({ ...draft, avatarInitial: e.target.value.toUpperCase() })}
+                  className="mt-1 w-full px-3 py-2 glass-input rounded-xl text-[0.8438rem]"
+                />
+              </label>
+            </div>
+
+            <div className="space-y-2 pt-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <RippleButton
+                  type="button"
+                  onClick={() => logoUploadRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--hub-accent)] text-white text-[0.8125rem] font-semibold hover:bg-[var(--hub-accent-hover)]"
+                >
+                  <Upload className="w-4 h-4" />
+                  <span>Upload Custom Logo</span>
+                </RippleButton>
+                {draft.logoUrl.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => updateDraft({ ...draft, logoUrl: '' })}
+                    className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--hub-border)] bg-[var(--hub-surface-strong)] text-[0.8125rem] font-semibold text-[var(--hub-text)] hover:bg-[var(--hub-hover-tint)]"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Reset Default Emblem</span>
+                  </button>
+                )}
+              </div>
+              <label className="block">
+                <span className="text-[0.7188rem] font-semibold text-[var(--hub-text-muted)]">
+                  {draft.logoUrl.startsWith('data:')
+                    ? 'Custom uploaded logo active (or paste an image URL to replace)'
+                    : 'Or paste a Logo Image URL'}
+                </span>
+                <input
+                  type="url"
+                  placeholder="https://example.com/logo.png"
+                  value={draft.logoUrl.startsWith('data:') ? '' : draft.logoUrl}
+                  onChange={(e) => updateDraft({ ...draft, logoUrl: e.target.value })}
+                  className="mt-1 w-full px-3 py-2 glass-input rounded-xl text-[0.8438rem]"
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Group Chat Name & Profile Photo */}
+          <div className="rounded-2xl p-4 bg-[var(--hub-surface-soft)] border border-[var(--hub-border)] space-y-3.5">
+            <div className="flex items-center gap-3">
+              {(draft.chatAvatarUrl || '').trim() ? (
+                <img
+                  src={draft.chatAvatarUrl}
+                  alt="Group Chat avatar preview"
+                  referrerPolicy="no-referrer"
+                  className="w-12 h-12 rounded-full object-cover shrink-0 border border-[var(--hub-border)]"
+                />
+              ) : (
+                <div className="w-12 h-12 rounded-full bg-gradient-to-br from-[#007AFF] to-[#7C3AED] flex items-center justify-center text-white shrink-0">
+                  <Users className="w-5 h-5" />
+                </div>
+              )}
+              <div className="min-w-0">
+                <p className="text-[0.8438rem] font-bold text-[var(--hub-text)] truncate">
+                  {(draft.chatName || '').trim() ||
+                    `${draft.brandLine1} ${draft.brandLine2}`.trim() ||
+                    'Group Chat'}
+                </p>
+                <p className="text-[0.75rem] text-[var(--hub-text-muted)]">
+                  Group Chat Name &amp; Profile Photo shown in the chat header and Group Info.
+                </p>
+              </div>
+            </div>
+
+            <label className="block">
+              <span className="text-[0.75rem] font-semibold text-[var(--hub-text)]">
+                Group Chat Name
+              </span>
+              <input
+                type="text"
+                maxLength={80}
+                value={draft.chatName || ''}
+                onChange={(e) => updateDraft({ ...draft, chatName: e.target.value })}
+                placeholder={`${draft.brandLine1} ${draft.brandLine2}`.trim() || 'Agricultural Science 251'}
+                className="mt-1 w-full px-3 py-2 glass-input rounded-xl text-[0.8438rem]"
+              />
+            </label>
+
+            <div className="space-y-2 pt-0.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <RippleButton
+                  type="button"
+                  onClick={() => chatPhotoUploadRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--hub-accent)] text-white text-[0.8125rem] font-semibold hover:bg-[var(--hub-accent-hover)]"
+                >
+                  <Camera className="w-4 h-4" />
+                  <span>Upload Group Photo</span>
+                </RippleButton>
+                {(draft.chatAvatarUrl || '').trim() && (
+                  <button
+                    type="button"
+                    onClick={() => updateDraft({ ...draft, chatAvatarUrl: '' })}
+                    className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--hub-border)] bg-[var(--hub-surface-strong)] text-[0.8125rem] font-semibold text-[var(--hub-red)] hover:bg-[var(--hub-hover-tint)]"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Remove Photo</span>
+                  </button>
+                )}
+              </div>
+              <label className="block">
+                <span className="text-[0.7188rem] font-semibold text-[var(--hub-text-muted)]">
+                  {(draft.chatAvatarUrl || '').startsWith('data:')
+                    ? 'Custom uploaded group photo active (or paste an image URL to replace)'
+                    : 'Or paste a Group Photo URL'}
+                </span>
+                <input
+                  type="url"
+                  placeholder="https://example.com/group-photo.png"
+                  value={(draft.chatAvatarUrl || '').startsWith('data:') ? '' : draft.chatAvatarUrl || ''}
+                  onChange={(e) => updateDraft({ ...draft, chatAvatarUrl: e.target.value })}
+                  className="mt-1 w-full px-3 py-2 glass-input rounded-xl text-[0.8438rem]"
+                />
+              </label>
+            </div>
+          </div>
+        </div>
+      </section>
+
       {/* Google Drive Large-File Storage */}
       <section className="hub-card rounded-[26px] p-5 md:p-6 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -779,50 +1076,9 @@ export function AdminStudioPanel({
           )}
         </div>
 
-        {/* Branding & Copy */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 pt-2 border-t border-[var(--hub-border)]">
-          <label className="block">
-            <span className="text-[0.7813rem] font-semibold text-[var(--hub-text)]">Brand Line 1</span>
-            <input
-              type="text"
-              value={draft.brandLine1}
-              onChange={(e) => updateDraft({ ...draft, brandLine1: e.target.value })}
-              className="mt-1 w-full px-3.5 py-2 glass-input rounded-xl text-[0.8438rem]"
-            />
-          </label>
-          <label className="block">
-            <span className="text-[0.7813rem] font-semibold text-[var(--hub-text)]">Brand Line 2</span>
-            <input
-              type="text"
-              value={draft.brandLine2}
-              onChange={(e) => updateDraft({ ...draft, brandLine2: e.target.value })}
-              className="mt-1 w-full px-3.5 py-2 glass-input rounded-xl text-[0.8438rem]"
-            />
-          </label>
-          <label className="block">
-            <span className="text-[0.7813rem] font-semibold text-[var(--hub-text)]">Avatar Initial</span>
-            <input
-              type="text"
-              maxLength={2}
-              value={draft.avatarInitial}
-              onChange={(e) => updateDraft({ ...draft, avatarInitial: e.target.value.toUpperCase() })}
-              className="mt-1 w-full px-3.5 py-2 glass-input rounded-xl text-[0.8438rem]"
-            />
-          </label>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-          <label className="block">
-            <span className="text-[0.7813rem] font-semibold text-[var(--hub-text)]">Custom Logo URL</span>
-            <input
-              type="url"
-              placeholder="Optional logo image URL"
-              value={draft.logoUrl}
-              onChange={(e) => updateDraft({ ...draft, logoUrl: e.target.value })}
-              className="mt-1 w-full px-3.5 py-2 glass-input rounded-xl text-[0.8438rem]"
-            />
-          </label>
-          <label className="block">
+        {/* Welcome Banner & Copy */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 pt-2 border-t border-[var(--hub-border)]">
+          <label className="block md:col-span-2">
             <span className="text-[0.7813rem] font-semibold text-[var(--hub-text)]">Welcome Banner Image URL</span>
             <input
               type="url"

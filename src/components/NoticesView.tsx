@@ -16,17 +16,20 @@ import {
   GitCommitVertical,
   History,
   Link2,
+  Loader2,
   Paperclip,
   Pencil,
   Pin,
   Plus,
   RotateCcw,
+  Sparkles,
   Trash2,
   Upload,
   UserCheck,
   X,
 } from 'lucide-react';
 import type {
+  ContributorProfileTarget,
   Course,
   CustomTabDef,
   Notice,
@@ -37,7 +40,7 @@ import type {
   ThemeMode,
   UserRole,
 } from '../types';
-import { MAX_INLINE_FILE_BYTES } from '../firebase';
+import { authFetch, MAX_INLINE_FILE_BYTES } from '../firebase';
 import {
   canEditNotice,
   canSoftDeleteNotice,
@@ -57,7 +60,12 @@ import { uploadStudentFileViaBridge } from '../utils/googleDrive';
 import type { FilePreviewTarget } from './FilePreviewModal';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { ResourceTypeBadge, downloadResourceItem } from './Icons';
-import { DEFAULT_NOTICE_CATEGORY_TABS } from '../data/sampleNotices';
+import { UploadErrorAlert } from './UploadErrorAlert';
+import {
+  DEFAULT_NOTICE_CATEGORY_TABS,
+  DEFAULT_PRACTICAL_CATEGORY_TABS,
+  DEFAULT_THEORIES_CATEGORY_TABS,
+} from '../data/sampleNotices';
 import { LiveCountdown } from './LiveCountdown';
 import { ModalSheet } from './ModalSheet';
 import { RippleButton } from './Ripple';
@@ -121,8 +129,12 @@ interface NoticesViewProps {
   studentUploadEndpoint?: string;
   initialTab?: NoticeTab;
   customCategoryTabs?: CustomTabDef[];
+  customTheoriesCategoryTabs?: CustomTabDef[];
+  customPracticalCategoryTabs?: CustomTabDef[];
   customTopTabs?: CustomTabDef[];
   onUpdateCustomCategoryTabs?: (tabs: CustomTabDef[]) => void;
+  onUpdateCustomTheoriesCategoryTabs?: (tabs: CustomTabDef[]) => void;
+  onUpdateCustomPracticalCategoryTabs?: (tabs: CustomTabDef[]) => void;
   onUpdateCustomTopTabs?: (tabs: CustomTabDef[]) => void;
   onAddGlobalCourse?: (name: string, tone?: PastelTone) => Promise<string | null>;
   onToggleNoticeComplete?: (notice: Notice) => void;
@@ -141,6 +153,9 @@ interface NoticesViewProps {
   onRestoreTrashedNotice: (id: string) => void;
   onDeleteNoticePermanently: (id: string) => void;
   onPreviewFile?: (file: FilePreviewTarget) => void;
+  pinnedResources?: ResourceItem[];
+  onOpenResource?: (resource: ResourceItem) => void;
+  onOpenUserProfile?: (target: ContributorProfileTarget) => void;
   trashedResources?: ResourceItem[];
   onRestoreTrashedResource?: (id: string) => void;
   onDeleteResourcePermanently?: (id: string) => void;
@@ -164,8 +179,12 @@ export function NoticesView({
   studentUploadEndpoint = '',
   initialTab,
   customCategoryTabs,
+  customTheoriesCategoryTabs,
+  customPracticalCategoryTabs,
   customTopTabs,
   onUpdateCustomCategoryTabs,
+  onUpdateCustomTheoriesCategoryTabs,
+  onUpdateCustomPracticalCategoryTabs,
   onUpdateCustomTopTabs,
   onAddGlobalCourse,
   onToggleNoticeComplete,
@@ -182,6 +201,9 @@ export function NoticesView({
   onRestoreTrashedNotice,
   onDeleteNoticePermanently,
   onPreviewFile,
+  pinnedResources = [],
+  onOpenResource,
+  onOpenUserProfile,
   trashedResources = [],
   onRestoreTrashedResource,
   onDeleteResourcePermanently,
@@ -191,10 +213,33 @@ export function NoticesView({
   const canPostDirectly = Boolean(authUser);
   const hasBridge = Boolean(studentUploadEndpoint.trim().startsWith('https://'));
 
-  const categoryTabs = useMemo(
-    () => (customCategoryTabs && customCategoryTabs.length > 0 ? customCategoryTabs : DEFAULT_NOTICE_CATEGORY_TABS),
-    [customCategoryTabs]
+  const theoriesCategoryTabs = useMemo(
+    () =>
+      customTheoriesCategoryTabs && customTheoriesCategoryTabs.length > 0
+        ? customTheoriesCategoryTabs
+        : DEFAULT_THEORIES_CATEGORY_TABS,
+    [customTheoriesCategoryTabs]
   );
+
+  const practicalCategoryTabs = useMemo(
+    () =>
+      customPracticalCategoryTabs && customPracticalCategoryTabs.length > 0
+        ? customPracticalCategoryTabs
+        : customCategoryTabs && customCategoryTabs.length > 0
+          ? customCategoryTabs
+          : DEFAULT_PRACTICAL_CATEGORY_TABS,
+    [customPracticalCategoryTabs, customCategoryTabs]
+  );
+
+  const categoryTabs = useMemo(() => {
+    const merged = [...theoriesCategoryTabs];
+    for (const p of practicalCategoryTabs) {
+      if (!merged.some((t) => t.label.toLowerCase() === p.label.toLowerCase())) {
+        merged.push(p);
+      }
+    }
+    return merged.length > 0 ? merged : DEFAULT_NOTICE_CATEGORY_TABS;
+  }, [theoriesCategoryTabs, practicalCategoryTabs]);
 
   // Full ordered & editable main notice tabs (supports legacy extra-only arrays cleanly)
   const managedTopTabs = useMemo<CustomTabDef[]>(() => {
@@ -215,7 +260,7 @@ export function NoticesView({
   const [dwCategory, setDwCategory] = useState<string>('all');
   const [dwCourseId, setDwCourseId] = useState<string>('all');
   const [dwCoursesOpen, setDwCoursesOpen] = useState(false);
-  const [universalExpanded, setUniversalExpanded] = useState(false);
+  const [universalExpanded, setUniversalExpanded] = useState(true);
   const [addingInlineCourse, setAddingInlineCourse] = useState(false);
   const [inlineCourseName, setInlineCourseName] = useState('');
 
@@ -241,6 +286,7 @@ export function NoticesView({
   const [formError, setFormError] = useState('');
   const [uploading, setUploading] = useState(false);
   const [uploadPct, setUploadPct] = useState(0);
+  const [classifying, setClassifying] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -298,10 +344,22 @@ export function NoticesView({
     [notices]
   );
 
-  // Universal (No expiry) pinned notices
+  // General Pinned Menu (includes General/Universal/Pinned notices + Pinned tab files)
   const universalNotices = useMemo(
-    () => nonDeleted.filter((n) => !n.archived && (n.universal || n.badgeLabel === 'Universal')),
+    () =>
+      sortNoticesPinnedFirst(
+        nonDeleted.filter(
+          (n) =>
+            !n.archived &&
+            (n.universal || n.pinned || n.badgeLabel === 'Universal' || n.badgeLabel === 'General')
+        )
+      ),
     [nonDeleted]
+  );
+
+  const pinnedTabFiles = useMemo(
+    () => pinnedResources.filter((r) => !r.deleted && (r.frequent || r.featured)),
+    [pinnedResources]
   );
 
   // Deadline Wise partitioning:
@@ -357,7 +415,9 @@ export function NoticesView({
 
   const dwCategoryPool = useMemo(() => {
     if (dwCategory === 'universal') {
-      return dwTrackPool.filter((n) => n.universal || n.badgeLabel === 'Universal');
+      return dwTrackPool.filter(
+        (n) => n.universal || n.pinned || n.badgeLabel === 'Universal' || n.badgeLabel === 'General'
+      );
     }
     if (dwCategory !== 'all') {
       return dwTrackPool.filter((n) => n.badgeLabel.toLowerCase() === dwCategory.toLowerCase());
@@ -395,7 +455,7 @@ export function NoticesView({
     return raw;
   };
 
-  // Also include Universal when user explicitly selects the Universal category chip in Deadline Wise
+  // Also include General pinned items when user selects the General chip in Deadline Wise
   const dueNotices = useMemo(
     () => (dwCategory === 'universal' ? universalNotices : dwFiltered),
     [dwCategory, universalNotices, dwFiltered]
@@ -620,7 +680,7 @@ export function NoticesView({
     setFormError(
       authUser
         ? `Reconnect Google Drive to upload large files directly (up to ${maxDriveFileMb} MB), or paste a share link below.`
-        : 'Sign in with Google to upload large files directly to Drive, or attach a file under 450 KB / paste a link below.'
+        : 'Files over 450 KB require Google Drive upload. Please log in with Google to upload large files, or paste a share link below.'
     );
   };
 
@@ -645,6 +705,79 @@ export function NoticesView({
     setLinkTitle('');
     setLinkUrl('');
     setFormError('');
+  };
+
+  const handleSmartClassify = async () => {
+    if (!authUser) {
+      onToast('Sign in with Google to use Smart Classify.');
+      return;
+    }
+    if (!body.trim()) {
+      setFormError('Enter notice details first so Smart Classify can analyze it.');
+      return;
+    }
+    setClassifying(true);
+    setFormError('');
+    try {
+      const res = await authFetch('/api/decisions/evaluate', {
+        method: 'POST',
+        body: JSON.stringify({
+          mode: 'notice_triage',
+          text: body.trim(),
+          title: useFirstLineAsTitle ? undefined : title.trim() || undefined,
+          saveHistory: false,
+        }),
+      });
+      const data = (await res.json()) as {
+        evaluation?: {
+          answers: Array<{
+            key: string;
+            type: 'noul' | 'choice' | 'score';
+            choice?: string;
+            score?: number;
+            noul?: number;
+          }>;
+        };
+        error?: string;
+      };
+      if (!res.ok || !data.evaluation) {
+        throw new Error(data.error || 'Smart Classify failed.');
+      }
+      const answers = data.evaluation.answers;
+      const track = answers.find((a) => a.key === 'track_scope')?.choice;
+      const kind = answers.find((a) => a.key === 'notice_kind')?.choice;
+      const urgency = answers.find((a) => a.key === 'urgency_level')?.score;
+
+      if (track === 'general') {
+        setScope('general');
+        setCategoryTrack('general');
+      } else if (track === 'practical' || track === 'theories') {
+        setScope('course');
+        setCategoryTrack(track);
+      }
+
+      if (kind) {
+        const matchedTab = categoryTabs.find((ct) =>
+          ct.label.toLowerCase().includes(kind.replace('_', ' ').split(' ')[0])
+        );
+        if (matchedTab) {
+          setBadgeCategory(matchedTab.label);
+        }
+      }
+
+      if (typeof urgency === 'number' && duePreset === 'none') {
+        if (urgency >= 2.5) setDuePreset('24h');
+        else if (urgency >= 1.5) setDuePreset('3d');
+      }
+
+      onToast(
+        `Classified as ${track ? track.toUpperCase() : 'Notice'}${kind ? ` · ${kind.replace('_', ' ')}` : ''}.`
+      );
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Smart Classify failed.');
+    } finally {
+      setClassifying(false);
+    }
   };
 
   const handleSaveNotice = () => {
@@ -688,10 +821,10 @@ export function NoticesView({
     const crs = courses.find((c) => c.id === courseId);
     const badgeLabel =
       badgeCategory.trim() ||
-      (isUniversal ? 'Universal' : scope === 'course' && crs ? crs.shortLabel : 'General');
+      (isUniversal ? 'General' : scope === 'course' && crs ? crs.shortLabel : 'General');
     const tone = isUniversal ? 'amber' : scope === 'course' && crs ? crs.tone : 'blue';
     const sourceLabel = scope === 'course' && crs ? crs.name : isAdminView ? 'DIU' : authUser?.displayName || 'Student';
-    const nextDue = isUniversal ? undefined : computeDueAt();
+    const nextDue = computeDueAt();
 
     if (editingNotice) {
       const wasTrashed = Boolean(editingNotice.deleted);
@@ -964,21 +1097,21 @@ export function NoticesView({
           </div>
         )}
 
-        {/* DEADLINE WISE REFERENCE HIERARCHY & UNIVERSAL BANNER */}
+        {/* DEADLINE WISE REFERENCE HIERARCHY & GENERAL PINNED MENU */}
         {tab === 'deadlines' && (
           <div className="mt-3 space-y-2.5">
-            {/* Collapsible Universal Pinned Banner */}
+            {/* Uncollapsed General Pinned Banner (Notices + Pinned Tab Files with inline controls) */}
             <div className="rounded-2xl border border-amber-300/80 dark:border-amber-500/35 bg-amber-50/90 dark:bg-amber-950/25 overflow-hidden">
               <button
                 type="button"
                 onClick={() => setUniversalExpanded((v) => !v)}
-                className="cursor-pointer w-full px-3.5 py-2 flex items-center justify-between gap-2 text-left"
+                className="cursor-pointer w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left"
               >
-                <span className="inline-flex items-center gap-2 text-[0.8125rem] font-bold text-amber-800 dark:text-amber-300">
-                  <Pin className="w-3.5 h-3.5" />
-                  <span>Universal</span>
+                <span className="inline-flex items-center gap-2 text-[0.8438rem] font-bold text-amber-800 dark:text-amber-300">
+                  <Pin className="w-3.5 h-3.5" fill="currentColor" />
+                  <span>General</span>
                   <span className="px-2 py-0.5 rounded-full text-[0.6875rem] bg-amber-200/80 dark:bg-amber-500/25 tabular-nums">
-                    {universalNotices.length}
+                    {universalNotices.length + pinnedTabFiles.length}
                   </span>
                 </span>
                 <ChevronDown
@@ -988,23 +1121,320 @@ export function NoticesView({
                 />
               </button>
               {universalExpanded && (
-                <div className="px-3.5 pb-3 space-y-2 border-t border-amber-200/70 dark:border-amber-500/20 pt-2">
-                  {universalNotices.length === 0 ? (
+                <div className="px-3.5 pb-3.5 space-y-2 border-t border-amber-200/70 dark:border-amber-500/20 pt-2.5">
+                  {universalNotices.length === 0 && pinnedTabFiles.length === 0 ? (
                     <p className="text-[0.7813rem] text-amber-800/80 dark:text-amber-200/70">
-                      No universal no-expiry notices yet.
+                      No pinned General notices or pinned files yet.
                     </p>
                   ) : (
-                    universalNotices.map((u) => (
-                      <button
-                        key={u.id}
-                        type="button"
-                        onClick={() => onOpenNotice(u)}
-                        className="cursor-pointer block w-full text-left px-3 py-2 rounded-xl bg-white/80 dark:bg-white/5 border border-amber-200/70 dark:border-amber-500/25 hover:border-amber-400"
-                      >
-                        <div className="text-[0.8125rem] font-bold text-[var(--hub-text)]">{u.title}</div>
-                        <div className="text-[0.7188rem] text-[var(--hub-text-muted)] line-clamp-1">{u.body}</div>
-                      </button>
-                    ))
+                    <>
+                      {universalNotices.map((u) => {
+                        const tone = getToneStyles(u.tone, themeMode);
+                        const dueAt = getNoticeDueAt(u);
+                        const courseLabel = formatNoticeCourseLabel(u, courses, showCourseCodeOnNotices);
+                        const categoryTag = getCategoryTag(u, courseLabel);
+                        const overdue = !u.completed && isNoticeOverdue(u);
+                        const allowEdit = canEditNotice(u, authUser?.uid, isAdminView);
+                        const allowDelete = canSoftDeleteNotice(u, authUser?.uid, isAdminView);
+                        const noticeAttachments = u.attachments || [];
+
+                        return (
+                          <div
+                            key={u.id}
+                            className="rounded-xl px-3 py-2.5 bg-white/88 dark:bg-white/6 border border-amber-200/80 dark:border-amber-500/25 hover:border-amber-400 transition-colors space-y-2"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 min-w-0 text-[0.7188rem]">
+                                <span
+                                  className="font-bold whitespace-nowrap"
+                                  style={{ color: tone.text }}
+                                >
+                                  {courseLabel}
+                                </span>
+                                {categoryTag && (
+                                  <>
+                                    <span aria-hidden="true" className="text-[var(--hub-text-muted)]/60">·</span>
+                                    <span className="font-semibold text-[var(--hub-text-muted)] whitespace-nowrap">
+                                      {categoryTag}
+                                    </span>
+                                  </>
+                                )}
+                                <span aria-hidden="true" className="text-[var(--hub-text-muted)]/60">·</span>
+                                <span className="inline-flex items-center gap-1 text-[var(--hub-text-muted)] tabular-nums whitespace-nowrap">
+                                  <Calendar className="w-3 h-3" />
+                                  <span>{formatShortDate(dueAt || u.publishedAt)}</span>
+                                </span>
+                                {u.completed ? (
+                                  <>
+                                    <span aria-hidden="true" className="text-[var(--hub-text-muted)]/60">·</span>
+                                    <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                                      <CheckCircle2 className="w-3 h-3" />
+                                      <span>Completed</span>
+                                    </span>
+                                  </>
+                                ) : overdue ? (
+                                  <>
+                                    <span aria-hidden="true" className="text-[var(--hub-text-muted)]/60">·</span>
+                                    <span className="font-semibold text-rose-600 dark:text-rose-400 whitespace-nowrap">
+                                      Overdue
+                                    </span>
+                                  </>
+                                ) : (
+                                  dueAt && <LiveCountdown expiresAt={dueAt} prefix="Due in" compact className="ml-0.5" />
+                                )}
+                                {u.authorName && (
+                                  <>
+                                    <span aria-hidden="true" className="text-[var(--hub-text-muted)]/60">·</span>
+                                    {onOpenUserProfile ? (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onOpenUserProfile({
+                                            uid: u.authorUid,
+                                            name: u.authorName!,
+                                            studentId: u.studentId,
+                                            role: u.authorName === 'Admin' ? 'admin' : 'student',
+                                          })
+                                        }
+                                        className="cursor-pointer font-semibold text-[var(--hub-accent)] hover:underline whitespace-nowrap"
+                                      >
+                                        {u.authorName}
+                                      </button>
+                                    ) : (
+                                      <span className="font-medium text-[var(--hub-text-muted)] whitespace-nowrap">
+                                        {u.authorName}
+                                      </span>
+                                    )}
+                                  </>
+                                )}
+                              </div>
+
+                              {/* All notice option buttons inline inside General pinned menu */}
+                              <div className="flex items-center gap-0.5 shrink-0 -mt-0.5 -mr-1">
+                                {dueAt && onToggleNoticeComplete && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onToggleNoticeComplete(u)}
+                                    aria-label={u.completed ? `Mark ${u.title} incomplete` : `Mark ${u.title} complete`}
+                                    title={u.completed ? 'Completed (click to reopen)' : 'Mark complete'}
+                                    className={`cursor-pointer w-7 h-7 rounded-full inline-flex items-center justify-center transition-colors ${
+                                      u.completed
+                                        ? 'text-emerald-600 dark:text-emerald-400 bg-emerald-500/12 hover:bg-emerald-500/20'
+                                        : 'text-[var(--hub-text-muted)] hover:bg-emerald-500/12 hover:text-emerald-600'
+                                    }`}
+                                  >
+                                    {u.completed ? (
+                                      <CheckCircle2 className="w-3.5 h-3.5" />
+                                    ) : (
+                                      <Circle className="w-3.5 h-3.5" />
+                                    )}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopyNoticeLink(u)}
+                                  aria-label={`Copy link to ${u.title}`}
+                                  title="Copy direct notice link"
+                                  className="cursor-pointer w-7 h-7 rounded-full inline-flex items-center justify-center text-[var(--hub-text-muted)] hover:bg-[var(--hub-accent-soft)] hover:text-[var(--hub-accent)] transition-colors"
+                                >
+                                  {copiedId === u.id ? (
+                                    <Check className="w-3.5 h-3.5 text-[var(--hub-green)]" />
+                                  ) : (
+                                    <Copy className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
+                                {allowEdit && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditModal(u)}
+                                    aria-label={`Edit ${u.title}`}
+                                    title="Edit notice"
+                                    className="cursor-pointer w-7 h-7 rounded-full inline-flex items-center justify-center text-[var(--hub-text-muted)] hover:bg-[var(--hub-accent-soft)] hover:text-[var(--hub-accent)] transition-colors"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                                {isAdminView && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onTogglePinNotice(u.id)}
+                                    aria-label={u.pinned ? `Unpin ${u.title}` : `Pin ${u.title}`}
+                                    title={u.pinned ? 'Unpin notice' : 'Pin notice to top'}
+                                    className={`cursor-pointer w-7 h-7 rounded-full inline-flex items-center justify-center transition-colors ${
+                                      u.pinned
+                                        ? 'bg-[var(--hub-accent-soft)] text-[var(--hub-accent)]'
+                                        : 'text-[var(--hub-text-muted)] hover:bg-[var(--hub-hover-tint)] hover:text-[var(--hub-accent)]'
+                                    }`}
+                                  >
+                                    <Pin className="w-3.5 h-3.5" fill={u.pinned ? 'currentColor' : 'none'} />
+                                  </button>
+                                )}
+                                {isAdminView && onArchiveNotice && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onArchiveNotice(u.id)}
+                                    aria-label={`Send ${u.title} to History`}
+                                    title="Send to History"
+                                    className="cursor-pointer w-7 h-7 rounded-full inline-flex items-center justify-center text-[var(--hub-text-muted)] hover:bg-[var(--hub-amber-soft)] hover:text-[var(--hub-amber)] transition-colors"
+                                  >
+                                    <Archive className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                                {allowDelete && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onSoftDeleteNotice(u.id)}
+                                    aria-label={`Move ${u.title} to Trashbox`}
+                                    title="Move to Trashbox"
+                                    className="cursor-pointer w-7 h-7 rounded-full inline-flex items-center justify-center text-[var(--hub-text-muted)] hover:bg-[var(--hub-red-soft)] hover:text-[var(--hub-red)] transition-colors"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => onOpenNotice(u)}
+                              className="cursor-pointer block w-full text-left group"
+                            >
+                              <div className="text-[0.875rem] font-bold text-[var(--hub-text)] group-hover:text-[var(--hub-accent)] transition-colors leading-snug">
+                                {u.title}
+                              </div>
+                              <div className="text-[0.75rem] text-[var(--hub-text-muted)] line-clamp-2 mt-0.5 whitespace-pre-line">
+                                {u.body}
+                              </div>
+                            </button>
+
+                            {noticeAttachments.length > 0 && (
+                              <div className="pt-1.5 border-t border-amber-200/50 dark:border-amber-500/20">
+                                {renderAttachments(noticeAttachments)}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+
+                      {pinnedTabFiles.length > 0 && (
+                        <div className="pt-1 space-y-1.5">
+                          <div className="text-[0.6875rem] font-bold uppercase tracking-wider text-amber-800/80 dark:text-amber-300/85 px-0.5">
+                            Pinned Files ({pinnedTabFiles.length})
+                          </div>
+                          {pinnedTabFiles.map((res) => {
+                            const crs = courses.find((c) => c.id === res.courseId);
+                            const courseTitle = crs ? crs.name : 'General';
+                            return (
+                              <div
+                                key={res.id}
+                                className="rounded-xl px-3 py-2 bg-white/88 dark:bg-white/6 border border-amber-200/80 dark:border-amber-500/25 flex items-center gap-2.5"
+                              >
+                                <ResourceTypeBadge type={res.fileType} size="sm" />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onOpenResource
+                                      ? onOpenResource(res)
+                                      : (() => {
+                                          const out = downloadResourceItem(res);
+                                          if (out === 'downloaded') onToast(`Downloaded ${res.fileName || res.title}`);
+                                          else if (out === 'opened') onToast(`Opened ${res.title}`);
+                                        })()
+                                  }
+                                  className="cursor-pointer min-w-0 flex-1 text-left group"
+                                >
+                                  <div className="text-[0.8125rem] font-bold text-[var(--hub-text)] group-hover:text-[var(--hub-accent)] truncate">
+                                    {res.title}
+                                  </div>
+                                  <div className="text-[0.6875rem] text-[var(--hub-text-muted)] flex flex-wrap items-center gap-x-1.5 tabular-nums">
+                                    <span className="font-semibold text-[var(--hub-accent)]">{courseTitle}</span>
+                                    <span>·</span>
+                                    <span>{formatShortDate(res.uploadedAt)}</span>
+                                    <span>·</span>
+                                    <span>{res.fileType} · {res.sizeLabel}</span>
+                                    {res.uploadedBy && (
+                                      <>
+                                        <span>·</span>
+                                        {onOpenUserProfile ? (
+                                          <span
+                                            role="button"
+                                            tabIndex={0}
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              onOpenUserProfile({
+                                                name: res.uploadedBy,
+                                                role: res.uploadedBy === 'Admin' ? 'admin' : 'student',
+                                              });
+                                            }}
+                                            onKeyDown={(e) => {
+                                              if (e.key === 'Enter' || e.key === ' ') {
+                                                e.preventDefault();
+                                                e.stopPropagation();
+                                                onOpenUserProfile({
+                                                  name: res.uploadedBy,
+                                                  role: res.uploadedBy === 'Admin' ? 'admin' : 'student',
+                                                });
+                                              }
+                                            }}
+                                            className="font-semibold text-[var(--hub-text)] hover:text-[var(--hub-accent)] hover:underline"
+                                          >
+                                            {res.uploadedBy}
+                                          </span>
+                                        ) : (
+                                          <span>{res.uploadedBy}</span>
+                                        )}
+                                      </>
+                                    )}
+                                  </div>
+                                </button>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  {onPreviewFile && res.fileType !== 'LINK' && (
+                                    <button
+                                      type="button"
+                                      aria-label={`Preview ${res.title}`}
+                                      title="Preview file"
+                                      onClick={() =>
+                                        onPreviewFile({
+                                          title: res.title,
+                                          fileType: res.fileType,
+                                          sizeLabel: res.sizeLabel,
+                                          url: res.url,
+                                          downloadUrl: res.downloadUrl,
+                                          driveFileId: res.driveFileId,
+                                          dataContent: res.dataContent,
+                                          fileName: res.fileName,
+                                          mimeType: res.mimeType,
+                                        })
+                                      }
+                                      className="cursor-pointer w-7 h-7 rounded-full inline-flex items-center justify-center text-[var(--hub-text-muted)] hover:bg-[var(--hub-surface-soft)] hover:text-[var(--hub-accent)]"
+                                    >
+                                      <Eye className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    aria-label={res.fileType === 'LINK' ? `Open ${res.title}` : `Download ${res.title}`}
+                                    title={res.fileType === 'LINK' ? 'Open link' : 'Download file'}
+                                    onClick={() => {
+                                      const out = downloadResourceItem(res);
+                                      if (out === 'downloaded') onToast(`Downloaded ${res.fileName || res.title}`);
+                                      else if (out === 'opened') onToast(`Opened ${res.title}`);
+                                    }}
+                                    className="cursor-pointer w-7 h-7 rounded-full inline-flex items-center justify-center bg-[var(--hub-accent-soft)] text-[var(--hub-accent)] hover:bg-[var(--hub-accent)] hover:text-white transition-colors"
+                                  >
+                                    {res.fileType === 'LINK' ? (
+                                      <ExternalLink className="w-3.5 h-3.5" />
+                                    ) : (
+                                      <Download className="w-3.5 h-3.5" />
+                                    )}
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               )}
@@ -1134,75 +1564,83 @@ export function NoticesView({
                 </div>
               )}
 
-              {/* Row 3: Custom Category Tabs + Universal + Courses Toggle (reveals after clicking Theories or Practical) */}
-              {dwScope === 'course' && dwTrack !== 'all' && (
-                <div className="ml-5 pl-3 border-l border-slate-300/80 dark:border-white/15 flex flex-wrap items-center gap-1.5 py-0.5">
-                  <TabManagerBar
-                    compact
-                    tabs={categoryTabs}
-                    activeId={dwCategory}
-                    allLabel="All"
-                    allId="all"
-                    allCount={dwTrackPool.length}
-                    counts={Object.fromEntries(
-                      categoryTabs.map((ct) => [
-                        ct.id,
-                        dwTrackPool.filter((n) => n.badgeLabel.toLowerCase() === ct.label.toLowerCase()).length,
-                      ])
-                    )}
-                    onSelect={(id) => {
-                      setDwCategory(id);
-                      setDwCourseId('all');
-                      if (id === 'universal' || id === 'all') {
-                        setDwCoursesOpen(false);
-                      } else {
-                        setDwCoursesOpen(true);
+              {/* Row 3: Track-Specific Category Tabs (Theories vs Practical) + General + Courses Toggle */}
+              {dwScope === 'course' && dwTrack !== 'all' && (() => {
+                const trackCategoryTabs =
+                  dwTrack === 'theories' ? theoriesCategoryTabs : practicalCategoryTabs;
+                const updateTrackCategoryTabs =
+                  dwTrack === 'theories'
+                    ? onUpdateCustomTheoriesCategoryTabs || onUpdateCustomCategoryTabs
+                    : onUpdateCustomPracticalCategoryTabs || onUpdateCustomCategoryTabs;
+
+                return (
+                  <div className="ml-5 pl-3 border-l border-slate-300/80 dark:border-white/15 flex flex-wrap items-center gap-1.5 py-0.5">
+                    <TabManagerBar
+                      compact
+                      tabs={trackCategoryTabs}
+                      activeId={dwCategory}
+                      allLabel="All"
+                      allId="all"
+                      allCount={dwTrackPool.length}
+                      counts={Object.fromEntries(
+                        trackCategoryTabs.map((ct) => [
+                          ct.id,
+                          dwTrackPool.filter((n) => n.badgeLabel.toLowerCase() === ct.label.toLowerCase()).length,
+                        ])
+                      )}
+                      onSelect={(id) => {
+                        setDwCategory(id);
+                        setDwCourseId('all');
+                        if (id === 'universal' || id === 'all') {
+                          setDwCoursesOpen(false);
+                        } else {
+                          setDwCoursesOpen(true);
+                        }
+                      }}
+                      addPlaceholder={dwTrack === 'theories' ? 'New theory sub-tab…' : 'New practical sub-tab…'}
+                      addButtonLabel="Add tab"
+                      onAddTab={
+                        updateTrackCategoryTabs
+                          ? (label, tone) => {
+                              const next = [...trackCategoryTabs, { id: label, label, tone }];
+                              updateTrackCategoryTabs(next);
+                              onToast(`Added ${dwTrack} sub-tab "${label}".`);
+                            }
+                          : undefined
                       }
-                    }}
-                    addPlaceholder="New category…"
-                    addButtonLabel="Add tab"
-                    onAddTab={
-                      onUpdateCustomCategoryTabs
-                        ? (label, tone) => {
-                            const next = [...categoryTabs, { id: label, label, tone }];
-                            onUpdateCustomCategoryTabs(next);
-                            onToast(`Added category tab "${label}".`);
-                          }
-                        : undefined
-                    }
-                    onDeleteTab={
-                      onUpdateCustomCategoryTabs
-                        ? (id) => {
-                            const next = categoryTabs.filter((t) => t.id !== id);
-                            onUpdateCustomCategoryTabs(next);
-                            if (dwCategory === id) setDwCategory('all');
-                          }
-                        : undefined
-                    }
-                    onReorderTabs={
-                      onUpdateCustomCategoryTabs
-                        ? (next) => onUpdateCustomCategoryTabs(next)
-                        : undefined
-                    }
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const next = dwCategory === 'universal' ? 'all' : 'universal';
-                      setDwCategory(next);
-                      setDwCourseId('all');
-                      setDwCoursesOpen(false);
-                    }}
-                    className={`cursor-pointer inline-flex items-center gap-1 px-2.5 py-1 rounded-full border font-semibold transition-colors whitespace-nowrap ${
-                      dwCategory === 'universal'
-                        ? 'bg-amber-500 text-white border-amber-500'
-                        : 'bg-amber-50 dark:bg-amber-500/12 border-amber-300 dark:border-amber-500/35 text-amber-800 dark:text-amber-300'
-                    }`}
-                  >
-                    <Pin className="w-3 h-3" />
-                    <span>Universal</span>
-                    <span className="tabular-nums text-[10px] font-bold">{universalNotices.length}</span>
-                  </button>
+                      onDeleteTab={
+                        updateTrackCategoryTabs
+                          ? (id) => {
+                              const next = trackCategoryTabs.filter((t) => t.id !== id);
+                              updateTrackCategoryTabs(next);
+                              if (dwCategory === id) setDwCategory('all');
+                            }
+                          : undefined
+                      }
+                      onReorderTabs={
+                        updateTrackCategoryTabs
+                          ? (next) => updateTrackCategoryTabs(next)
+                          : undefined
+                      }
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = dwCategory === 'universal' ? 'all' : 'universal';
+                        setDwCategory(next);
+                        setDwCourseId('all');
+                        setDwCoursesOpen(false);
+                      }}
+                      className={`cursor-pointer inline-flex items-center gap-1 px-2.5 py-1 rounded-full border font-semibold transition-colors whitespace-nowrap ${
+                        dwCategory === 'universal'
+                          ? 'bg-amber-500 text-white border-amber-500'
+                          : 'bg-amber-50 dark:bg-amber-500/12 border-amber-300 dark:border-amber-500/35 text-amber-800 dark:text-amber-300'
+                      }`}
+                    >
+                      <Pin className="w-3 h-3" />
+                      <span>General</span>
+                      <span className="tabular-nums text-[10px] font-bold">{universalNotices.length}</span>
+                    </button>
                   {dwCategory === 'all' && (
                     <button
                       type="button"
@@ -1221,8 +1659,9 @@ export function NoticesView({
                       )}
                     </button>
                   )}
-                </div>
-              )}
+                  </div>
+                );
+              })()}
 
               {/* Row 4: Courses (reveals after clicking a category tab or Courses toggle) */}
               {dwScope === 'course' &&
@@ -1469,10 +1908,29 @@ export function NoticesView({
                     {notice.authorName && (
                       <p className="text-[0.75rem] font-semibold text-[var(--hub-text-muted)] mt-0.5 inline-flex items-center gap-1">
                         <UserCheck className="w-3.5 h-3.5 text-[var(--hub-green)]" />
-                        <span>
-                          Originally posted by {notice.authorName}
-                          {notice.studentId ? ` (${notice.studentId})` : ''}
-                        </span>
+                        <span>Originally posted by </span>
+                        {onOpenUserProfile ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenUserProfile({
+                                uid: notice.authorUid,
+                                name: notice.authorName!,
+                                studentId: notice.studentId,
+                                role: notice.authorName === 'Admin' ? 'admin' : 'student',
+                              })
+                            }
+                            className="cursor-pointer font-bold text-[var(--hub-accent)] hover:underline"
+                          >
+                            {notice.authorName}
+                            {notice.studentId ? ` (${notice.studentId})` : ''}
+                          </button>
+                        ) : (
+                          <span>
+                            {notice.authorName}
+                            {notice.studentId ? ` (${notice.studentId})` : ''}
+                          </span>
+                        )}
                       </p>
                     )}
                     <p className="mt-1.5 text-[0.875rem] leading-[1.6] text-[var(--hub-text)]/88 whitespace-pre-line">
@@ -1769,6 +2227,34 @@ export function NoticesView({
                             {renderAttachments(noticeAttachments)}
                           </div>
                         )}
+                        {notice.authorName && (
+                          <div className="mt-1.5 flex items-center gap-1.5 text-[0.7188rem] text-[var(--hub-text-muted)]">
+                            <span>Posted by</span>
+                            {onOpenUserProfile ? (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onOpenUserProfile({
+                                    uid: notice.authorUid,
+                                    name: notice.authorName!,
+                                    studentId: notice.studentId,
+                                    role: notice.authorName === 'Admin' ? 'admin' : 'student',
+                                  });
+                                }}
+                                className="cursor-pointer font-semibold text-[var(--hub-accent)] hover:underline"
+                              >
+                                {notice.authorName}
+                                {notice.studentId ? ` (${notice.studentId})` : ''}
+                              </button>
+                            ) : (
+                              <span className="font-medium">
+                                {notice.authorName}
+                                {notice.studentId ? ` (${notice.studentId})` : ''}
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </div>
                     </li>
                   );
@@ -1788,19 +2274,6 @@ export function NoticesView({
               const overdue = !notice.completed && !notice.archived && isNoticeOverdue(notice);
               const allowEdit = canEditNotice(notice, authUser?.uid, isAdminView);
               const allowDelete = canSoftDeleteNotice(notice, authUser?.uid, isAdminView);
-
-              const footerParts: string[] = [formatShortDate(notice.publishedAt)];
-              if (notice.authorName) {
-                footerParts.push(
-                  `${notice.authorName}${notice.studentId ? ` (${notice.studentId})` : ''}`
-                );
-              }
-              if (dueAt && !notice.archived) {
-                footerParts.push(`Due ${formatShortDate(dueAt)}`);
-              }
-              if (notice.updatedAt) {
-                footerParts.push(`Edited ${formatShortDate(notice.updatedAt)}`);
-              }
 
               return (
                 <li
@@ -1878,8 +2351,48 @@ export function NoticesView({
                           <p className="mt-0.5 text-[0.8438rem] leading-[1.55] text-[var(--hub-text)]/82 whitespace-pre-line">
                             {notice.body}
                           </p>
-                          <div className="mt-1.5 text-[0.7188rem] text-[var(--hub-text-muted)] tabular-nums">
-                            {footerParts.join(' · ')}
+                          <div className="mt-1.5 text-[0.7188rem] text-[var(--hub-text-muted)] tabular-nums flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                            <span>{formatShortDate(notice.publishedAt)}</span>
+                            {notice.authorName && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                {onOpenUserProfile ? (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onOpenUserProfile({
+                                        uid: notice.authorUid,
+                                        name: notice.authorName!,
+                                        studentId: notice.studentId,
+                                        role: notice.authorName === 'Admin' ? 'admin' : 'student',
+                                      });
+                                    }}
+                                    className="cursor-pointer font-semibold text-[var(--hub-accent)] hover:underline"
+                                  >
+                                    {notice.authorName}
+                                    {notice.studentId ? ` (${notice.studentId})` : ''}
+                                  </button>
+                                ) : (
+                                  <span>
+                                    {notice.authorName}
+                                    {notice.studentId ? ` (${notice.studentId})` : ''}
+                                  </span>
+                                )}
+                              </>
+                            )}
+                            {dueAt && !notice.archived && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span>Due {formatShortDate(dueAt)}</span>
+                              </>
+                            )}
+                            {notice.updatedAt && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span>Edited {formatShortDate(notice.updatedAt)}</span>
+                              </>
+                            )}
                           </div>
                         </div>
                         {!notice.archived && (
@@ -2034,8 +2547,25 @@ export function NoticesView({
         }
       >
         <div className="flex flex-col gap-4">
-          <label className="block">
-            <span className="text-[0.8125rem] font-semibold text-[var(--hub-text)]">Details *</span>
+          <div className="block">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[0.8125rem] font-semibold text-[var(--hub-text)]">Details *</span>
+              {authUser && (
+                <button
+                  type="button"
+                  disabled={classifying || !body.trim()}
+                  onClick={() => void handleSmartClassify()}
+                  className="cursor-pointer inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[0.75rem] font-semibold bg-[var(--hub-accent-soft)] text-[var(--hub-accent)] hover:brightness-95 disabled:opacity-50"
+                >
+                  {classifying ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5" />
+                  )}
+                  <span>{classifying ? 'Classifying...' : 'Smart Classify'}</span>
+                </button>
+              )}
+            </div>
             <textarea
               rows={4}
               value={body}
@@ -2047,7 +2577,7 @@ export function NoticesView({
               }
               className="mt-1.5 w-full px-3.5 py-2.5 glass-input rounded-xl text-[0.875rem] leading-relaxed focus:outline-none focus:ring-2 focus:ring-[var(--hub-accent)]/35"
             />
-          </label>
+          </div>
 
           <div className="rounded-xl p-3 bg-[var(--hub-surface-soft)] border border-[var(--hub-border)] space-y-2.5">
             <label className="cursor-pointer flex items-center justify-between gap-3">
@@ -2143,12 +2673,17 @@ export function NoticesView({
                 className="mt-1.5 w-full px-3 py-2.5 glass-input rounded-xl text-[0.875rem]"
               >
                 <option value="">Auto (from course/scope)</option>
-                {categoryTabs.map((ct) => (
+                {(scope === 'course' && categoryTrack === 'theories'
+                  ? theoriesCategoryTabs
+                  : scope === 'course' && categoryTrack === 'practical'
+                    ? practicalCategoryTabs
+                    : categoryTabs
+                ).map((ct) => (
                   <option key={ct.id} value={ct.label}>
                     {ct.label}
                   </option>
                 ))}
-                <option value="Universal">Universal</option>
+                <option value="General">General</option>
               </select>
             </label>
           </div>
@@ -2156,7 +2691,7 @@ export function NoticesView({
           <label className="cursor-pointer flex items-center justify-between gap-3 px-3.5 py-2 rounded-2xl bg-amber-50/75 dark:bg-amber-500/10 border border-amber-300/60 dark:border-amber-500/30">
             <span className="inline-flex items-center gap-2 text-[0.8125rem] font-semibold text-amber-800 dark:text-amber-300">
               <Pin className="w-3.5 h-3.5" />
-              <span>Universal (No expiry — pinned in banner)</span>
+              <span>Pin in upper General menu (stay featured at top)</span>
             </span>
             <input
               type="checkbox"
@@ -2383,7 +2918,11 @@ export function NoticesView({
             )}
           </div>
 
-          {formError && <p className="text-[0.8125rem] text-[var(--hub-red)] font-medium">{formError}</p>}
+          <UploadErrorAlert
+            message={formError}
+            showSignIn={!authUser && /log in|sign in|450 KB|Drive/i.test(formError)}
+            onSignIn={onSignIn}
+          />
         </div>
       </ModalSheet>
     </div>

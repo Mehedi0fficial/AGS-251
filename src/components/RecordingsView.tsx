@@ -12,7 +12,15 @@ import {
   Video,
   X,
 } from 'lucide-react';
-import type { Course, CustomTabDef, HubItem, PastelTone, ThemeMode, UserRole } from '../types';
+import type {
+  ContributorProfileTarget,
+  Course,
+  CustomTabDef,
+  HubItem,
+  PastelTone,
+  ThemeMode,
+  UserRole,
+} from '../types';
 import { formatShortDate, getToneStyles, isSafeHttpUrl, normalizeUrl } from '../utils/hubLogic';
 import { RippleButton } from './Ripple';
 import { TabManagerBar } from './TabManagerBar';
@@ -51,6 +59,7 @@ interface RecordingsViewProps {
   folders?: CustomTabDef[];
   onUpdateFolders?: (next: CustomTabDef[]) => void;
   onUpdateItem?: (item: HubItem) => Promise<void> | void;
+  onOpenUserProfile?: (target: ContributorProfileTarget) => void;
   onToast: (msg: string) => void;
 }
 
@@ -72,6 +81,7 @@ export function RecordingsView({
   folders = [],
   onUpdateFolders,
   onUpdateItem,
+  onOpenUserProfile,
   onToast,
 }: RecordingsViewProps) {
   const isAdmin = role === 'admin';
@@ -432,7 +442,29 @@ export function RecordingsView({
                       <Calendar className="w-3 h-3" />
                       {it.recordedDate || formatShortDate(it.createdAt)}
                     </span>
-                    <span>Added by {it.uploaderName}</span>
+                    <span>
+                      Added by{' '}
+                      {onOpenUserProfile ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenUserProfile({
+                              uid: it.uploaderUid,
+                              name: it.uploaderName,
+                              email: it.uploaderEmail,
+                              studentId: it.studentId,
+                              role: it.uploaderName === 'Admin' ? 'admin' : 'student',
+                            });
+                          }}
+                          className="cursor-pointer font-semibold text-[var(--hub-accent)] hover:underline"
+                        >
+                          {it.uploaderName}
+                        </button>
+                      ) : (
+                        it.uploaderName
+                      )}
+                    </span>
                   </div>
                 </div>
 

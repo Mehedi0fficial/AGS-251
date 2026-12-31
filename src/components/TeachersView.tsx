@@ -14,7 +14,7 @@ import {
   Trash2,
   UserRound,
 } from 'lucide-react';
-import type { Course, HubItem, ThemeMode, UserRole } from '../types';
+import type { ContributorProfileTarget, Course, HubItem, ThemeMode, UserRole } from '../types';
 import { getToneStyles } from '../utils/hubLogic';
 import { ModalSheet } from './ModalSheet';
 import { RippleButton } from './Ripple';
@@ -31,6 +31,7 @@ interface TeachersViewProps {
   onUpdateItem?: (item: HubItem) => Promise<void>;
   onDeleteItem: (item: HubItem) => Promise<void>;
   onSignIn?: () => Promise<void> | void;
+  onOpenUserProfile?: (target: ContributorProfileTarget) => void;
   onToast: (msg: string) => void;
 }
 
@@ -55,6 +56,7 @@ export function TeachersView({
   onUpdateItem,
   onDeleteItem,
   onSignIn,
+  onOpenUserProfile,
   onToast,
 }: TeachersViewProps) {
   const [courseFilter, setCourseFilter] = useState<string>('all');
@@ -399,7 +401,26 @@ export function TeachersView({
                         )}
                         <span className="inline-flex items-center gap-1 text-[0.7188rem] text-[var(--hub-text-muted)]">
                           <UserRound className="w-3 h-3 shrink-0" />
-                          Added by {t.uploaderName}
+                          <span>Added by</span>
+                          {onOpenUserProfile ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onOpenUserProfile({
+                                  uid: t.uploaderUid,
+                                  name: t.uploaderName,
+                                  email: t.uploaderEmail,
+                                  studentId: t.studentId,
+                                  role: t.uploaderName === 'Admin' ? 'admin' : 'student',
+                                })
+                              }
+                              className="cursor-pointer font-semibold text-[var(--hub-accent)] hover:underline"
+                            >
+                              {t.uploaderName}
+                            </button>
+                          ) : (
+                            <span>{t.uploaderName}</span>
+                          )}
                         </span>
                       </div>
                     </div>

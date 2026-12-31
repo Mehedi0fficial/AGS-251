@@ -18,6 +18,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import type {
+  ContributorProfileTarget,
   Course,
   HubComment,
   Notice,
@@ -87,6 +88,7 @@ interface DetailModalProps {
   onSoftDeleteResource?: (id: string) => void;
   onDeleteResource: (id: string) => void;
   onDeleteTip: (id: string) => void;
+  onOpenUserProfile?: (target: ContributorProfileTarget) => void;
   onToast: (msg: string) => void;
 }
 
@@ -117,6 +119,7 @@ export function DetailModal({
   onSoftDeleteResource,
   onDeleteResource,
   onDeleteTip,
+  onOpenUserProfile,
   onToast,
 }: DetailModalProps) {
   const [commentAuthor, setCommentAuthor] = useState(
@@ -483,13 +486,34 @@ export function DetailModal({
               </span>
 
               {target.item.authorName && (
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[0.75rem] font-semibold bg-[var(--hub-green-soft)] text-[var(--hub-green)]">
-                  <UserCheck className="w-3.5 h-3.5" />
-                  <span>
-                    Posted by {target.item.authorName}
-                    {target.item.studentId ? ` (${target.item.studentId})` : ''}
+                onOpenUserProfile ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenUserProfile({
+                        uid: target.item.authorUid,
+                        name: target.item.authorName!,
+                        studentId: target.item.studentId,
+                        role: target.item.authorName === 'Admin' ? 'admin' : 'student',
+                      })
+                    }
+                    className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[0.75rem] font-semibold bg-[var(--hub-green-soft)] text-[var(--hub-green)] hover:brightness-95 transition"
+                  >
+                    <UserCheck className="w-3.5 h-3.5" />
+                    <span>
+                      Posted by {target.item.authorName}
+                      {target.item.studentId ? ` (${target.item.studentId})` : ''}
+                    </span>
+                  </button>
+                ) : (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[0.75rem] font-semibold bg-[var(--hub-green-soft)] text-[var(--hub-green)]">
+                    <UserCheck className="w-3.5 h-3.5" />
+                    <span>
+                      Posted by {target.item.authorName}
+                      {target.item.studentId ? ` (${target.item.studentId})` : ''}
+                    </span>
                   </span>
-                </span>
+                )
               )}
 
               {target.item.deadlineAt && !target.item.archived && !target.item.deleted && (
@@ -648,6 +672,27 @@ export function DetailModal({
               <p className="text-[0.9063rem] leading-relaxed text-[var(--hub-text)]">
                 {target.item.description}
               </p>
+              {target.item.uploadedBy && (
+                <div className="mt-2 text-[0.75rem] text-[var(--hub-text-muted)] flex items-center gap-1">
+                  <span>Uploaded by</span>
+                  {onOpenUserProfile ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenUserProfile({
+                          name: target.item.uploadedBy,
+                          role: target.item.uploadedBy === 'Admin' ? 'admin' : 'student',
+                        })
+                      }
+                      className="cursor-pointer font-semibold text-[var(--hub-accent)] hover:underline"
+                    >
+                      {target.item.uploadedBy}
+                    </button>
+                  ) : (
+                    <span className="font-semibold text-[var(--hub-text)]">{target.item.uploadedBy}</span>
+                  )}
+                </div>
+              )}
               {target.item.fileName && (
                 <p className="mt-2 text-[0.7813rem] text-[var(--hub-green)] font-medium">
                   Ready to download: {target.item.fileName}
@@ -765,7 +810,24 @@ export function DetailModal({
                 >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2 text-[0.7813rem]">
-                      <span className="font-bold text-[var(--hub-text)]">{c.author}</span>
+                      {onOpenUserProfile ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenUserProfile({
+                              uid: c.authorUid !== 'guest' ? c.authorUid : undefined,
+                              name: c.author,
+                              studentId: c.studentId,
+                              role: c.role,
+                            })
+                          }
+                          className="cursor-pointer font-bold text-[var(--hub-accent)] hover:underline"
+                        >
+                          {c.author}
+                        </button>
+                      ) : (
+                        <span className="font-bold text-[var(--hub-text)]">{c.author}</span>
+                      )}
                       {c.studentId && (
                         <span className="text-[0.7188rem] text-[var(--hub-text-muted)]">
                           ID: {c.studentId}

@@ -20,12 +20,14 @@ import { MAX_INLINE_FILE_BYTES } from '../firebase';
 import { formatBytes, formatShortDate, getToneStyles, inferFileType, generateId, isSafeHttpUrl } from '../utils/hubLogic';
 import { PageNavIcon, ResourceTypeBadge, downloadResourceItem } from './Icons';
 import { RippleButton } from './Ripple';
+import { UploadErrorAlert } from './UploadErrorAlert';
 
 interface CustomPageViewProps {
   page: CustomPage;
   comments: HubComment[];
   themeMode: ThemeMode;
   isAdmin: boolean;
+  authUser?: { uid: string; email: string | null; displayName: string | null } | null;
   allowStudentComments: boolean;
   driveConnected: boolean;
   maxDriveFileMb: number;
@@ -42,6 +44,7 @@ interface CustomPageViewProps {
   onDeletePage: (page: CustomPage) => void;
   onUploadDriveFile: (file: File, onProgress: (pct: number) => void) => Promise<NoticeAttachment>;
   onDeleteAttachment: (page: CustomPage, attachment: NoticeAttachment) => void;
+  onSignIn?: () => Promise<void> | void;
   onConnectDrive: () => Promise<void>;
   onOpenAdminPages: () => void;
   onToast: (msg: string) => void;
@@ -52,6 +55,7 @@ export function CustomPageView({
   comments,
   themeMode,
   isAdmin,
+  authUser,
   allowStudentComments,
   driveConnected,
   maxDriveFileMb,
@@ -62,6 +66,7 @@ export function CustomPageView({
   onDeletePage,
   onUploadDriveFile,
   onDeleteAttachment,
+  onSignIn,
   onConnectDrive,
   onOpenAdminPages,
   onToast,
@@ -73,6 +78,7 @@ export function CustomPageView({
   const [commentText, setCommentText] = useState('');
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [uploadError, setUploadError] = useState('');
   const [linkTitle, setLinkTitle] = useState('');
   const [linkUrl, setLinkUrl] = useState('');
   const [showAddLink, setShowAddLink] = useState(false);
@@ -81,6 +87,7 @@ export function CustomPageView({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    setUploadError('');
 
     const maxBytes = maxDriveFileMb * 1024 * 1024;
     if (file.size > maxBytes) {
@@ -116,7 +123,11 @@ export function CustomPageView({
     }
 
     if (!driveConnected) {
-      onToast('Connect Google Drive in Settings (or click Connect) to upload large files.');
+      setUploadError(
+        !authUser
+          ? 'Files over 450 KB require Google Drive upload. Please log in with Google first, or add a Drive link.'
+          : 'Connect Google Drive in Settings (or click Connect Drive) to upload large files.'
+      );
       return;
     }
 
@@ -299,6 +310,12 @@ export function CustomPageView({
               />
             </div>
           )}
+
+          <UploadErrorAlert
+            message={uploadError}
+            showSignIn={!authUser && /log in|sign in|450 KB|Drive/i.test(uploadError)}
+            onSignIn={onSignIn}
+          />
 
           {showAddLink && isAdmin && (
             <form onSubmit={handleAddLink} className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 p-3.5 rounded-2xl bg-[var(--hub-surface-soft)] border border-[var(--hub-border)]">

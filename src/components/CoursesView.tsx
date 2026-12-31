@@ -22,6 +22,7 @@ import {
   Lightbulb,
   Link2,
   Mail,
+  Pencil,
   Phone,
   Plus,
   Settings2,
@@ -61,6 +62,7 @@ import { LiveCountdown } from './LiveCountdown';
 import { ModalSheet } from './ModalSheet';
 import { RippleButton } from './Ripple';
 import { TabManagerBar } from './TabManagerBar';
+import { UploadErrorAlert } from './UploadErrorAlert';
 import {
   FolderBar,
   MoveToFolderButton,
@@ -70,6 +72,7 @@ import {
 
 interface CoursesViewProps {
   role: UserRole;
+  authUser?: { uid: string; email: string | null; displayName: string | null } | null;
   themeMode: ThemeMode;
   semesters: Semester[];
   currentSemesterId: string;
@@ -84,6 +87,7 @@ interface CoursesViewProps {
   driveConnected?: boolean;
   maxDriveFileMb?: number;
   allowStudentContributions?: boolean;
+  onSignIn?: () => Promise<void> | void;
   onConnectDrive?: () => Promise<void>;
   onUploadDriveFile?: (file: File, onProgress: (pct: number) => void) => Promise<DriveUploadResult>;
   onSelectCourse: (courseId: string | null) => void;
@@ -95,7 +99,9 @@ interface CoursesViewProps {
     archiveCourseNotices?: boolean
   ) => void;
   onCreateCourse?: (course: Omit<Course, 'id'>) => void;
+  onUpdateCourse?: (course: Course) => void;
   onDeleteCourse?: (courseId: string) => void;
+  onUpdateSemester?: (semester: Semester) => void;
   onDeleteSemester?: (semesterId: string) => void;
   onReorderSemesters?: (next: Semester[]) => void;
   onToggleArchiveSemester?: (semesterId: string) => void;
@@ -119,6 +125,7 @@ interface CoursesViewProps {
 
 export function CoursesView({
   role,
+  authUser,
   themeMode,
   semesters,
   currentSemesterId,
@@ -133,13 +140,16 @@ export function CoursesView({
   driveConnected = false,
   maxDriveFileMb = 150,
   allowStudentContributions = true,
+  onSignIn,
   onConnectDrive,
   onUploadDriveFile,
   onSelectCourse,
   onSwitchSemester,
   onCreateSemester,
   onCreateCourse,
+  onUpdateCourse,
   onDeleteCourse,
+  onUpdateSemester,
   onDeleteSemester,
   onReorderSemesters,
   onToggleArchiveSemester,
@@ -177,6 +187,17 @@ export function CoursesView({
   const [crsCredits, setCrsCredits] = useState(3);
   const [crsTone, setCrsTone] = useState<PastelTone>('green');
   const [crsDesc, setCrsDesc] = useState('');
+
+  // Admin Edit Semester / Course modals
+  const [editingSem, setEditingSem] = useState<Semester | null>(null);
+  const [editSemName, setEditSemName] = useState('');
+  const [editingCourse, setEditingCourse] = useState<Course | null>(null);
+  const [editCrsName, setEditCrsName] = useState('');
+  const [editCrsCode, setEditCrsCode] = useState('');
+  const [editCrsInstructor, setEditCrsInstructor] = useState('');
+  const [editCrsCredits, setEditCrsCredits] = useState(3);
+  const [editCrsTone, setEditCrsTone] = useState<PastelTone>('green');
+  const [editCrsDesc, setEditCrsDesc] = useState('');
 
   const [detailTab, setDetailTab] = useState<'resources' | 'notices' | 'tips' | 'teachers' | 'links'>('resources');
   const [resourceFilter, setResourceFilter] = useState<string>('all');
@@ -268,9 +289,9 @@ export function CoursesView({
 
     if (file.size > MAX_INLINE_FILE_BYTES) {
       setResError(
-        role === 'admin'
-          ? `Connect Google Drive to upload big files (up to ${maxDriveFileMb} MB), or upload a file under 450 KB / paste a share link below.`
-          : 'Files up to 450 KB upload directly with no login. For larger files (150 MB+), paste a share link below.'
+        !authUser
+          ? 'Files over 450 KB require Google Drive upload. Please log in with Google to upload large files, or paste a share link below.'
+          : `Connect Google Drive to upload big files (up to ${maxDriveFileMb} MB), or upload a file under 450 KB / paste a share link below.`
       );
       return;
     }
@@ -329,6 +350,44 @@ export function CoursesView({
     setCrsInstructor('');
     setCrsDesc('');
     setNewCourseOpen(false);
+  };
+
+  const openEditSemesterModal = (sem: Semester) => {
+    setEditingSem(sem);
+    setEditSemName(sem.name);
+  };
+
+  const handleSaveEditSemester = () => {
+    if (!editingSem || !onUpdateSemester || !editSemName.trim()) return;
+    onUpdateSemester({ ...editingSem, name: editSemName.trim() });
+    setEditingSem(null);
+  };
+
+  const openEditCourseModal = (crs: Course) => {
+    setEditingCourse(crs);
+    setEditCrsName(crs.name);
+    setEditCrsCode(crs.code);
+    setEditCrsInstructor(crs.instructor);
+    setEditCrsCredits(crs.credits);
+    setEditCrsTone(crs.tone);
+    setEditCrsDesc(crs.description);
+  };
+
+  const handleSaveEditCourse = () => {
+    if (!editingCourse || !onUpdateCourse || !editCrsName.trim()) return;
+    const cleanName = editCrsName.trim();
+    const words = cleanName.split(/\s+/);
+    onUpdateCourse({
+      ...editingCourse,
+      name: cleanName,
+      code: editCrsCode.trim() || editingCourse.code,
+      shortLabel: words.length > 2 ? words.slice(0, 2).join(' ') : cleanName,
+      instructor: editCrsInstructor.trim() || 'Department Faculty',
+      credits: Number(editCrsCredits) || 3,
+      tone: editCrsTone,
+      description: editCrsDesc.trim() || editingCourse.description,
+    });
+    setEditingCourse(null);
   };
 
   const handleAddResourceSubmit = () => {
@@ -446,18 +505,29 @@ export function CoursesView({
             <ArrowLeft className="w-4 h-4" />
             <span>Back to Courses</span>
           </RippleButton>
-          {onDeleteCourse && (
-            <RippleButton
-              onClick={() => {
-                onDeleteCourse(activeCourse.id);
-                onSelectCourse(null);
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--hub-red-soft)] text-[var(--hub-red)] text-[0.75rem] font-semibold hover:brightness-95"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Delete Course</span>
-            </RippleButton>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {role === 'admin' && onUpdateCourse && (
+              <RippleButton
+                onClick={() => openEditCourseModal(activeCourse)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--hub-accent-soft)] text-[var(--hub-accent)] text-[0.75rem] font-semibold hover:brightness-95"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                <span>Edit Course</span>
+              </RippleButton>
+            )}
+            {onDeleteCourse && (
+              <RippleButton
+                onClick={() => {
+                  onDeleteCourse(activeCourse.id);
+                  onSelectCourse(null);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--hub-red-soft)] text-[var(--hub-red)] text-[0.75rem] font-semibold hover:brightness-95"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete Course</span>
+              </RippleButton>
+            )}
+          </div>
         </div>
 
         {/* Botanical / Green Glass Course Banner */}
@@ -957,6 +1027,98 @@ export function CoursesView({
             {resError && <p className="text-[0.8125rem] text-[var(--hub-red)] font-medium">{resError}</p>}
           </div>
         </ModalSheet>
+
+        {/* Admin Edit Course Modal (detail view) */}
+        <ModalSheet
+          open={Boolean(editingCourse)}
+          onClose={() => setEditingCourse(null)}
+          title="Edit Course"
+          subtitle="Update course name, code, instructor, credits, or color tone."
+          footer={
+            <div className="flex justify-end gap-2.5">
+              <RippleButton
+                onClick={() => setEditingCourse(null)}
+                className="px-4 py-2 rounded-full text-[0.8438rem] font-semibold text-[var(--hub-text-muted)] hover:bg-[var(--hub-surface-soft)]"
+              >
+                Cancel
+              </RippleButton>
+              <RippleButton
+                onClick={handleSaveEditCourse}
+                className="px-5 py-2 rounded-full text-[0.8438rem] font-semibold bg-[var(--hub-accent)] text-white hover:bg-[var(--hub-accent-hover)]"
+              >
+                Save Changes
+              </RippleButton>
+            </div>
+          }
+        >
+          <div className="flex flex-col gap-3.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="block">
+                <span className="text-[0.8125rem] font-semibold text-[var(--hub-text)]">Course Name *</span>
+                <input
+                  type="text"
+                  value={editCrsName}
+                  onChange={(e) => setEditCrsName(e.target.value)}
+                  className="mt-1 w-full px-3.5 py-2 glass-input rounded-xl text-[0.875rem]"
+                />
+              </label>
+              <label className="block">
+                <span className="text-[0.8125rem] font-semibold text-[var(--hub-text)]">Course Code</span>
+                <input
+                  type="text"
+                  value={editCrsCode}
+                  onChange={(e) => setEditCrsCode(e.target.value)}
+                  className="mt-1 w-full px-3.5 py-2 glass-input rounded-xl text-[0.875rem]"
+                />
+              </label>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <label className="block">
+                <span className="text-[0.8125rem] font-semibold text-[var(--hub-text)]">Instructor</span>
+                <input
+                  type="text"
+                  value={editCrsInstructor}
+                  onChange={(e) => setEditCrsInstructor(e.target.value)}
+                  className="mt-1 w-full px-3.5 py-2 glass-input rounded-xl text-[0.875rem]"
+                />
+              </label>
+              <label className="block">
+                <span className="text-[0.8125rem] font-semibold text-[var(--hub-text)]">Credits</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={12}
+                  value={editCrsCredits}
+                  onChange={(e) => setEditCrsCredits(Number(e.target.value))}
+                  className="mt-1 w-full px-3.5 py-2 glass-input rounded-xl text-[0.875rem]"
+                />
+              </label>
+              <label className="block">
+                <span className="text-[0.8125rem] font-semibold text-[var(--hub-text)]">Color Tone</span>
+                <select
+                  value={editCrsTone}
+                  onChange={(e) => setEditCrsTone(e.target.value as PastelTone)}
+                  className="mt-1 w-full px-3 py-2 glass-input rounded-xl text-[0.875rem]"
+                >
+                  <option value="green">Green</option>
+                  <option value="blue">Blue</option>
+                  <option value="amber">Amber</option>
+                  <option value="purple">Purple</option>
+                  <option value="red">Red</option>
+                </select>
+              </label>
+            </div>
+            <label className="block">
+              <span className="text-[0.8125rem] font-semibold text-[var(--hub-text)]">Description</span>
+              <textarea
+                rows={2}
+                value={editCrsDesc}
+                onChange={(e) => setEditCrsDesc(e.target.value)}
+                className="mt-1 w-full px-3.5 py-2 glass-input rounded-xl text-[0.875rem]"
+              />
+            </label>
+          </div>
+        </ModalSheet>
       </div>
     );
   }
@@ -980,8 +1142,20 @@ export function CoursesView({
           <h1 className="text-[1.5rem] md:text-[1.625rem] font-bold tracking-tight text-[var(--hub-text)]">
             Courses & Files
           </h1>
-          <p className="text-[0.875rem] text-[var(--hub-text-muted)] mt-0.5">
-            {currentSem?.name} • {semCourses.length} courses {currentSem?.status === 'archived' ? '(Archived)' : ''}
+          <p className="text-[0.875rem] text-[var(--hub-text-muted)] mt-0.5 flex flex-wrap items-center gap-1.5">
+            <span>{currentSem?.name} • {semCourses.length} courses {currentSem?.status === 'archived' ? '(Archived)' : ''}</span>
+            {role === 'admin' && currentSem && onUpdateSemester && (
+              <button
+                type="button"
+                onClick={() => openEditSemesterModal(currentSem)}
+                title={`Rename ${currentSem.name}`}
+                aria-label={`Rename ${currentSem.name}`}
+                className="cursor-pointer inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--hub-accent-soft)] text-[var(--hub-accent)] text-[0.7188rem] font-semibold hover:brightness-95"
+              >
+                <Pencil className="w-3 h-3" />
+                <span>Rename Semester</span>
+              </button>
+            )}
           </p>
         </div>
 
@@ -1024,6 +1198,16 @@ export function CoursesView({
                           <ArrowRight className="w-3 h-3" />
                         </button>
                       </>
+                    )}
+                    {role === 'admin' && onUpdateSemester && (
+                      <button
+                        type="button"
+                        onClick={() => openEditSemesterModal(s)}
+                        title={`Rename ${s.name}`}
+                        className="cursor-pointer p-0.5 rounded-full text-[var(--hub-accent)] hover:bg-[var(--hub-accent-soft)]"
+                      >
+                        <Pencil className="w-3 h-3" />
+                      </button>
                     )}
                     {onToggleArchiveSemester && (
                       <button
@@ -1128,7 +1312,7 @@ export function CoursesView({
               }`}
             >
               <Settings2 className="w-3 h-3" />
-              <span>{manageCourses ? 'Done' : 'Reorder / Delete'}</span>
+              <span>{manageCourses ? 'Done' : role === 'admin' ? 'Edit / Reorder / Delete' : 'Reorder'}</span>
             </button>
           </div>
           <ul className="divide-y divide-[var(--hub-border)]">
@@ -1193,6 +1377,16 @@ export function CoursesView({
                   </RippleButton>
                   {manageCourses && (
                     <div className="flex items-center gap-1 pr-3 shrink-0">
+                      {role === 'admin' && onUpdateCourse && (
+                        <button
+                          type="button"
+                          onClick={() => openEditCourseModal(course)}
+                          title={`Edit ${course.name}`}
+                          className="cursor-pointer p-1.5 rounded-full text-[var(--hub-accent)] hover:bg-[var(--hub-accent-soft)]"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                       {onReorderCourses && (
                         <>
                           <button
@@ -1667,7 +1861,11 @@ export function CoursesView({
               className="mt-1.5 w-full px-3.5 py-2.5 glass-input rounded-xl text-[0.875rem]"
             />
           </label>
-          {resError && <p className="text-[0.8125rem] text-[var(--hub-red)] font-medium">{resError}</p>}
+          <UploadErrorAlert
+            message={resError}
+            showSignIn={!authUser && /log in|sign in|450 KB|Drive/i.test(resError)}
+            onSignIn={onSignIn}
+          />
         </div>
       </ModalSheet>
 
@@ -1761,6 +1959,133 @@ export function CoursesView({
               value={crsDesc}
               onChange={(e) => setCrsDesc(e.target.value)}
               placeholder="Brief course summary..."
+              className="mt-1 w-full px-3.5 py-2 glass-input rounded-xl text-[0.875rem]"
+            />
+          </label>
+        </div>
+      </ModalSheet>
+
+      {/* Admin Edit Semester Modal */}
+      <ModalSheet
+        open={Boolean(editingSem)}
+        onClose={() => setEditingSem(null)}
+        title="Rename Semester"
+        subtitle="Update the semester title displayed across Courses & Files."
+        footer={
+          <div className="flex justify-end gap-2.5">
+            <RippleButton
+              onClick={() => setEditingSem(null)}
+              className="px-4 py-2 rounded-full text-[0.8438rem] font-semibold text-[var(--hub-text-muted)] hover:bg-[var(--hub-surface-soft)]"
+            >
+              Cancel
+            </RippleButton>
+            <RippleButton
+              onClick={handleSaveEditSemester}
+              className="px-5 py-2 rounded-full text-[0.8438rem] font-semibold bg-[var(--hub-accent)] text-white hover:bg-[var(--hub-accent-hover)]"
+            >
+              Save Name
+            </RippleButton>
+          </div>
+        }
+      >
+        <label className="block">
+          <span className="text-[0.8125rem] font-semibold text-[var(--hub-text)]">Semester Name *</span>
+          <input
+            type="text"
+            value={editSemName}
+            onChange={(e) => setEditSemName(e.target.value)}
+            placeholder="e.g., Fall 2026"
+            className="mt-1.5 w-full px-3.5 py-2.5 glass-input rounded-xl text-[0.875rem] focus:outline-none focus:ring-2 focus:ring-[var(--hub-accent)]/35"
+          />
+        </label>
+      </ModalSheet>
+
+      {/* Admin Edit Course Modal (overview list) */}
+      <ModalSheet
+        open={Boolean(editingCourse)}
+        onClose={() => setEditingCourse(null)}
+        title="Edit Course"
+        subtitle="Update course name, code, instructor, credits, or color tone."
+        footer={
+          <div className="flex justify-end gap-2.5">
+            <RippleButton
+              onClick={() => setEditingCourse(null)}
+              className="px-4 py-2 rounded-full text-[0.8438rem] font-semibold text-[var(--hub-text-muted)] hover:bg-[var(--hub-surface-soft)]"
+            >
+              Cancel
+            </RippleButton>
+            <RippleButton
+              onClick={handleSaveEditCourse}
+              className="px-5 py-2 rounded-full text-[0.8438rem] font-semibold bg-[var(--hub-accent)] text-white hover:bg-[var(--hub-accent-hover)]"
+            >
+              Save Changes
+            </RippleButton>
+          </div>
+        }
+      >
+        <div className="flex flex-col gap-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="block">
+              <span className="text-[0.8125rem] font-semibold text-[var(--hub-text)]">Course Name *</span>
+              <input
+                type="text"
+                value={editCrsName}
+                onChange={(e) => setEditCrsName(e.target.value)}
+                className="mt-1 w-full px-3.5 py-2 glass-input rounded-xl text-[0.875rem]"
+              />
+            </label>
+            <label className="block">
+              <span className="text-[0.8125rem] font-semibold text-[var(--hub-text)]">Course Code</span>
+              <input
+                type="text"
+                value={editCrsCode}
+                onChange={(e) => setEditCrsCode(e.target.value)}
+                className="mt-1 w-full px-3.5 py-2 glass-input rounded-xl text-[0.875rem]"
+              />
+            </label>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <label className="block">
+              <span className="text-[0.8125rem] font-semibold text-[var(--hub-text)]">Instructor</span>
+              <input
+                type="text"
+                value={editCrsInstructor}
+                onChange={(e) => setEditCrsInstructor(e.target.value)}
+                className="mt-1 w-full px-3.5 py-2 glass-input rounded-xl text-[0.875rem]"
+              />
+            </label>
+            <label className="block">
+              <span className="text-[0.8125rem] font-semibold text-[var(--hub-text)]">Credits</span>
+              <input
+                type="number"
+                min={0}
+                max={12}
+                value={editCrsCredits}
+                onChange={(e) => setEditCrsCredits(Number(e.target.value))}
+                className="mt-1 w-full px-3.5 py-2 glass-input rounded-xl text-[0.875rem]"
+              />
+            </label>
+            <label className="block">
+              <span className="text-[0.8125rem] font-semibold text-[var(--hub-text)]">Color Tone</span>
+              <select
+                value={editCrsTone}
+                onChange={(e) => setEditCrsTone(e.target.value as PastelTone)}
+                className="mt-1 w-full px-3 py-2 glass-input rounded-xl text-[0.875rem]"
+              >
+                <option value="green">Green</option>
+                <option value="blue">Blue</option>
+                <option value="amber">Amber</option>
+                <option value="purple">Purple</option>
+                <option value="red">Red</option>
+              </select>
+            </label>
+          </div>
+          <label className="block">
+            <span className="text-[0.8125rem] font-semibold text-[var(--hub-text)]">Description</span>
+            <textarea
+              rows={2}
+              value={editCrsDesc}
+              onChange={(e) => setEditCrsDesc(e.target.value)}
               className="mt-1 w-full px-3.5 py-2 glass-input rounded-xl text-[0.875rem]"
             />
           </label>

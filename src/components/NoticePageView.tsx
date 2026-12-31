@@ -16,6 +16,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import type {
+  ContributorProfileTarget,
   Course,
   HubComment,
   Notice,
@@ -64,6 +65,7 @@ interface NoticePageViewProps {
   onDeleteNoticePermanently: (id: string) => void;
   onPreviewFile?: (file: FilePreviewTarget) => void;
   onDownloadAttachment?: (noticeId: string, attachmentId: string) => void;
+  onOpenUserProfile?: (target: ContributorProfileTarget) => void;
   onToast: (msg: string) => void;
 }
 
@@ -89,6 +91,7 @@ export function NoticePageView({
   onDeleteNoticePermanently,
   onPreviewFile,
   onDownloadAttachment,
+  onOpenUserProfile,
   onToast,
 }: NoticePageViewProps) {
   const isAdmin = role === 'admin';
@@ -198,13 +201,34 @@ export function NoticePageView({
           )}
 
           {notice.authorName && (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[0.75rem] font-semibold bg-[var(--hub-green-soft)] text-[var(--hub-green)]">
-              <UserCheck className="w-3.5 h-3.5" />
-              <span>
-                {notice.authorName}
-                {notice.studentId ? ` (${notice.studentId})` : ''}
+            onOpenUserProfile ? (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenUserProfile({
+                    uid: notice.authorUid,
+                    name: notice.authorName!,
+                    studentId: notice.studentId,
+                    role: notice.authorName === 'Admin' ? 'admin' : 'student',
+                  })
+                }
+                className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[0.75rem] font-semibold bg-[var(--hub-green-soft)] text-[var(--hub-green)] hover:brightness-95 transition"
+              >
+                <UserCheck className="w-3.5 h-3.5" />
+                <span>
+                  {notice.authorName}
+                  {notice.studentId ? ` (${notice.studentId})` : ''}
+                </span>
+              </button>
+            ) : (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[0.75rem] font-semibold bg-[var(--hub-green-soft)] text-[var(--hub-green)]">
+                <UserCheck className="w-3.5 h-3.5" />
+                <span>
+                  {notice.authorName}
+                  {notice.studentId ? ` (${notice.studentId})` : ''}
+                </span>
               </span>
-            </span>
+            )
           )}
 
           {notice.deadlineAt && !notice.archived && !notice.deleted && (

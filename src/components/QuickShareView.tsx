@@ -9,6 +9,7 @@ import {
   Eye,
   Folder,
   HardDrive,
+  Infinity as InfinityIcon,
   Info,
   Link2,
   Share2,
@@ -37,10 +38,13 @@ import {
 } from '../utils/hubLogic';
 import { uploadStudentFileViaBridge } from '../utils/googleDrive';
 import { computeSectionFileStats } from '../utils/fileHash';
+import { addOwnedQuickShareId, loadOwnedQuickShareIds } from '../utils/preferencesStorage';
+import { GoogleSignInButton } from './GoogleSignInButton';
 import { ResourceTypeBadge, downloadResourceItem } from './Icons';
 import type { FilePreviewTarget } from './FilePreviewModal';
 import { LiveCountdown } from './LiveCountdown';
 import { RippleButton } from './Ripple';
+import { UploadErrorAlert } from './UploadErrorAlert';
 import {
   FolderBar,
   MoveToFolderButton,
@@ -64,7 +68,7 @@ interface QuickShareViewProps {
   onSignIn?: () => Promise<void>;
   onConnectDrive?: () => Promise<void>;
   onUploadDriveFile?: (file: File, onProgress: (pct: number) => void) => Promise<NoticeAttachment>;
-  onCreateResource: (res: Omit<ResourceItem, 'id' | 'uploadedAt'>) => void;
+  onCreateResource: (res: Omit<ResourceItem, 'id' | 'uploadedAt'>) => ResourceItem | void;
   onUpdateResource?: (res: ResourceItem) => void;
   onSubmitForApproval: (payload: {
     entityType: 'resource';
@@ -127,11 +131,18 @@ export function QuickShareView({
   const [linkUrl, setLinkUrl] = useState('');
   const [senderName, setSenderName] = useState(authUser?.displayName || '');
   const [studentId, setStudentId] = useState('');
+  const [autoDelete24h, setAutoDelete24h] = useState(true);
+  const [ownedIds, setOwnedIds] = useState<string[]>(() => loadOwnedQuickShareIds());
   const [pendingUpload, setPendingUpload] = useState<NoticeAttachment | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadPct, setUploadPct] = useState(0);
   const [error, setError] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const canDeleteFile = (res: ResourceItem) =>
+    isAdmin ||
+    (Boolean(authUser?.uid) && res.uploaderUid === authUser?.uid) ||
+    ownedIds.includes(res.id);
 
   const activeFolderLabel = useMemo(() => {
     if (activeFolderId === 'all' || activeFolderId === '__unfiled__') return undefined;
@@ -284,9 +295,9 @@ export function QuickShareView({
     }
 
     setError(
-      isRealAdmin && !driveConnected
-        ? `Reconnect Google Drive for files up to ${maxDriveFileMb} MB, or paste a share link below.`
-        : 'Files up to 450 KB upload directly with no login. For larger files (150 MB+), paste a share link below.'
+      !authUser
+        ? 'Files over 450 KB require Google Drive upload. Please log in with Google to upload large files, or paste a share link below.'
+        : `Connect Google Drive for files up to ${maxDriveFileMb} MB, or paste a share link below.`
     );
   };
 
@@ -314,12 +325,18 @@ export function QuickShareView({
       title.trim() || pendingUpload?.fileName?.replace(/\.[^.]+$/, '') || 'Shared File';
     const inferred = pendingUpload?.fileType || inferFileType(normalized || cleanTitle);
 
-    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
-    onCreateResource({
+    const expiresAt = autoDelete24h
+      ? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
+      : undefined;
+    const created = onCreateResource({
       semesterId: currentSemesterId,
       courseId: courseId || undefined,
       title: cleanTitle,
-      description: note.trim() || 'Shared via Quick Share (auto-deletes after 24 hours).',
+      description:
+        note.trim() ||
+        (autoDelete24h
+          ? 'Shared via Quick Share (auto-deletes after 24 hours).'
+          : 'Shared via Quick Share (kept permanently).'),
       fileType: inferred,
       sizeLabel: pendingUpload?.sizeLabel || (inferred === 'LINK' ? 'External Link' : 'Shared File'),
       url: pendingUpload?.url || normalized,
@@ -331,11 +348,19 @@ export function QuickShareView({
       mimeType: pendingUpload?.mimeType,
       folderName: activeFolderLabel,
       uploadedBy: senderName.trim() || authUser?.displayName || (isAdmin ? 'Admin' : 'Guest'),
+      uploaderUid: authUser?.uid || 'guest',
       featured: false,
       quickShare: true,
       expiresAt,
     });
-    onToast('Shared directly! This file will automatically delete after 24 hours.');
+    if (created && created.id) {
+      setOwnedIds(addOwnedQuickShareId(created.id));
+    }
+    onToast(
+      autoDelete24h
+        ? 'Shared directly! This file will automatically delete after 24 hours.'
+        : 'Shared permanently! Auto-delete is turned off for this file.'
+    );
 
     setTitle('');
     setNote('');
@@ -370,13 +395,22 @@ export function QuickShareView({
             Quick File Share
           </h1>
           <p className="text-[0.875rem] text-[var(--hub-text-muted)] mt-0.5">
-            Share files quickly with no login (up to 450 KB direct upload, or 150 MB+ via share link). Quick Share files automatically delete after 24 hours.
+            Share files quickly with no login (up to 450 KB direct upload, or 150 MB+ via share link). Choose 24-hour auto-delete or keep permanently, and delete your uploads anytime.
           </p>
         </div>
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-[var(--hub-surface-soft)] border border-[var(--hub-border)] text-[var(--hub-text-muted)] text-[0.75rem] font-semibold tabular-nums shrink-0">
-          <HardDrive className="w-3.5 h-3.5" />
-          {sectionStats.label}
-        </span>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {!authUser && onSignIn && (
+            <GoogleSignInButton
+              compact
+              label="Log in"
+              onClick={() => void onSignIn()}
+            />
+          )}
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-[var(--hub-surface-soft)] border border-[var(--hub-border)] text-[var(--hub-text-muted)] text-[0.75rem] font-semibold tabular-nums shrink-0">
+            <HardDrive className="w-3.5 h-3.5" />
+            {sectionStats.label}
+          </span>
+        </div>
       </div>
 
       {/* Upload Dropzone Card */}
@@ -412,14 +446,14 @@ export function QuickShareView({
               ? `Uploading ${uploadPct}%...`
               : pendingUpload
                 ? `Selected: ${pendingUpload.fileName || pendingUpload.title}`
-                : 'Drop a file here, or tap to browse'}
+                : 'Drop any file here, or tap to browse'}
           </p>
           <p className="text-[0.7813rem] text-[var(--hub-text-muted)] mt-1">
             {authUser && driveConnected
-              ? `Direct upload to your Google Drive (up to ${maxDriveFileMb} MB) · auto-deletes in 24h`
+              ? `All file types supported · direct to your Google Drive (up to ${maxDriveFileMb} MB) · auto-deletes in 24h`
               : hasBridge
-                ? `No login: up to 450 KB direct (larger files via Admin bridge when active, or paste a 150 MB+ link) · auto-deletes in 24h`
-                : 'No login limit: up to 450 KB direct upload · paste a link for 150 MB+ files · auto-deletes in 24h'}
+                ? `All file types supported · no login: up to 450 KB direct (larger files via Admin bridge when active, or paste a 150 MB+ link) · auto-deletes in 24h`
+                : 'All file types supported · no login: up to 450 KB direct upload · paste a link for 150 MB+ files · auto-deletes in 24h'}
           </p>
 
           {uploading && (
@@ -513,16 +547,47 @@ export function QuickShareView({
           )}
         </div>
 
-        {error && <p className="text-[0.8125rem] text-[var(--hub-red)] font-medium">{error}</p>}
+        <UploadErrorAlert
+          message={error}
+          showSignIn={!authUser && /log in|sign in|450 KB|Drive/i.test(error)}
+          onSignIn={onSignIn}
+        />
 
-        <div className="flex flex-wrap items-center justify-end gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <div className="inline-flex flex-wrap items-center gap-1.5 p-1 rounded-xl bg-[var(--hub-surface-soft)] border border-[var(--hub-border)]">
+            <button
+              type="button"
+              onClick={() => setAutoDelete24h(true)}
+              className={`cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[0.75rem] font-semibold transition-colors ${
+                autoDelete24h
+                  ? 'bg-[var(--hub-amber-soft)] text-[var(--hub-amber)] shadow-xs'
+                  : 'text-[var(--hub-text-muted)] hover:text-[var(--hub-text)]'
+              }`}
+            >
+              <Clock className="w-3.5 h-3.5" />
+              <span>Auto-delete in 24h</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setAutoDelete24h(false)}
+              className={`cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[0.75rem] font-semibold transition-colors ${
+                !autoDelete24h
+                  ? 'bg-[var(--hub-green-soft)] text-[var(--hub-green)] shadow-xs'
+                  : 'text-[var(--hub-text-muted)] hover:text-[var(--hub-text)]'
+              }`}
+            >
+              <InfinityIcon className="w-3.5 h-3.5" />
+              <span>Do not auto-delete</span>
+            </button>
+          </div>
+
           <RippleButton
             disabled={uploading}
             onClick={handlePublish}
             className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[var(--hub-accent)] text-white text-[0.8438rem] font-semibold hover:bg-[var(--hub-accent-hover)] disabled:opacity-60"
           >
             <Share2 className="w-4 h-4" />
-            <span>Upload &amp; Share (24h)</span>
+            <span>{autoDelete24h ? 'Upload & Share (24h)' : 'Upload & Share (Permanent)'}</span>
           </RippleButton>
         </div>
       </section>
@@ -617,12 +682,17 @@ export function QuickShareView({
                       <span>
                         {res.fileType} • {res.sizeLabel} • {formatShortDate(res.uploadedAt)}
                       </span>
-                      {res.quickShare && res.expiresAt && (
+                      {res.quickShare && (res.expiresAt ? (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.6875rem] font-semibold bg-[var(--hub-amber-soft)] text-[var(--hub-amber)]">
                           <Clock className="w-3 h-3" />
                           <LiveCountdown expiresAt={res.expiresAt} prefix="Auto-deletes in" compact />
                         </span>
-                      )}
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.6875rem] font-semibold bg-[var(--hub-green-soft)] text-[var(--hub-green)]">
+                          <InfinityIcon className="w-3 h-3" />
+                          <span>No auto-delete</span>
+                        </span>
+                      ))}
                     </div>
                   </div>
 
@@ -684,11 +754,11 @@ export function QuickShareView({
                     >
                       <Info className="w-3.5 h-3.5" />
                     </button>
-                    {isAdmin && (
+                    {canDeleteFile(res) && (
                       <button
                         type="button"
-                        title="Move to Trashbox"
-                        aria-label={`Move ${res.title} to Trashbox`}
+                        title={isAdmin ? 'Move to Trashbox' : 'Delete your uploaded file'}
+                        aria-label={isAdmin ? `Move ${res.title} to Trashbox` : `Delete ${res.title}`}
                         onClick={() => onSoftDeleteResource(res.id)}
                         className="cursor-pointer p-2 rounded-full text-[var(--hub-text-muted)] hover:bg-[var(--hub-red-soft)] hover:text-[var(--hub-red)]"
                       >

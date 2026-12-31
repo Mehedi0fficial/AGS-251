@@ -185,6 +185,10 @@ export function FilePreviewModal({ file, onClose, onToast }: FilePreviewModalPro
         return { kind: 'image', src: safeUrl };
       }
 
+      if (file.fileType === 'VIDEO' || /\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(safeUrl)) {
+        return { kind: 'video', src: safeUrl };
+      }
+
       if (
         file.fileType === 'PDF' ||
         file.fileType === 'PPTX' ||

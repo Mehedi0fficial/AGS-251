@@ -17,12 +17,12 @@ import {
   Link2,
   LogIn,
   LogOut,
+  Menu,
   MessageCircle,
   Moon,
   NotebookPen,
   PlusCircle,
   Presentation,
-  RotateCcw,
   Search,
   Settings,
   Share2,
@@ -39,10 +39,11 @@ import type {
   ActivityLog,
   ChatMessage,
   ChatTyping,
+  ContributorProfileTarget,
   Course,
   CustomPage,
   CustomTabDef,
-  FontSizePresetId,
+  HubComment,
   HubItem,
   HubState,
   NavTab,
@@ -63,7 +64,6 @@ import type {
 import { createSeedState } from './data/seedData';
 import {
   ACCENT_SWATCHES,
-  FONT_SIZE_PRESETS,
   FONT_STACKS,
   UI_STYLE_OPTIONS,
   applyApprovedReview,
@@ -75,10 +75,10 @@ import {
   generateId,
   getEffectiveThemeMode,
   inferFileType,
+  isChatMessagePinnedByAdmin,
   isItemExpired,
   normalizeUrl,
   parseBatchCourses,
-  resolveFontSizePreset,
   resolveThemeMode,
   resolveUiScale,
   resolveUiStyle,
@@ -90,6 +90,7 @@ import {
   auth,
   clearAccountDriveToken,
   clearDriveAccessToken,
+  connectCurrentStudentDrive,
   connectDriveAccountPopup,
   getAccountDriveToken,
   getDriveAccessToken,
@@ -97,6 +98,8 @@ import {
   signInWithGoogleAndDrive,
 } from './firebase';
 import {
+  buildDriveDownloadUrl,
+  buildDriveThumbnailUrl,
   deleteFileFromDrive,
   deleteFileViaBridge,
   fetchDriveStorageQuota,
@@ -139,9 +142,9 @@ import {
   deleteTipDoc,
   incrementHubItemDownloadCount,
   incrementResourceDownloadCount,
-  loadUserRecentlyViewed,
+  loadUserPrefs,
   saveHubMeta,
-  saveUserRecentlyViewed,
+  saveUserPrefs,
   seedCloudFromState,
   setChatTypingDoc,
   subscribeActivityLogs,
@@ -155,27 +158,37 @@ import {
   subscribePushNotifications,
   subscribeReviews,
   subscribeStorageAccounts,
+  unpinAllChatMessagesDocs,
+  updateChatMessageTextDoc,
   updateChatPinDoc,
+  updateChatPollDoc,
   updateChatReactionsDoc,
   updateReviewStatusDoc,
   upsertCourseDoc,
+  upsertCoursesBatch,
   upsertHubItemDoc,
   upsertLinkDoc,
   upsertNoticeDoc,
+  upsertNoticesBatch,
   upsertOnlinePresenceDoc,
   upsertPageDoc,
   upsertPushDeviceDoc,
   upsertResourceDoc,
   upsertSemesterDoc,
+  upsertSemestersBatch,
   upsertStorageAccountDoc,
   upsertTipDoc,
 } from './utils/firestoreRepo';
 import { buildRouteHash, parseRouteHash } from './utils/hubRouting';
 import {
   clearVisitorPreferences,
+  loadOwnedDocBoxIds,
+  loadOwnedQuickShareIds,
   loadPinnedHomeFeatures,
+  loadPublicHubCache,
   loadVisitorPreferences,
   savePinnedHomeFeatures,
+  savePublicHubCache,
   saveVisitorPreferences,
   splitCosmeticPatch,
 } from './utils/preferencesStorage';
@@ -184,10 +197,14 @@ import { ContributeModal, type ContributionEntityType } from './components/Contr
 import { DetailModal, type DetailTarget } from './components/DetailModal';
 import { BrandLockup } from './components/DiuCrest';
 import { FilePreviewModal, type FilePreviewTarget } from './components/FilePreviewModal';
+import { GoogleSignInButton } from './components/GoogleSignInButton';
 import { HomeView } from './components/HomeView';
+import type { SendChatOptions } from './components/GroupChatView';
 import { PageNavIcon } from './components/Icons';
 import { ReviewQueueModal } from './components/ReviewQueueModal';
 import { RippleButton, triggerRipple } from './components/Ripple';
+import { UploadProgressBar, type UploadTask } from './components/UploadProgressBar';
+import { UserProfileModal } from './components/UserProfileModal';
 
 const AboutView = lazy(() => import('./components/AboutView').then((m) => ({ default: m.AboutView })));
 const CoursesView = lazy(() => import('./components/CoursesView').then((m) => ({ default: m.CoursesView })));
@@ -253,9 +270,42 @@ const SECONDARY_NAV: Array<{ id: NavTab; label: string; icon: typeof Info }> = [
 ];
 
 export default function App() {
+  const [initialCache] = useState(() => loadPublicHubCache());
+  const hasInitialCacheRef = useRef(Boolean(initialCache));
+
   const [state, setState] = useState<HubState>(() => {
     const seed = createSeedState();
     const localPrefs = loadVisitorPreferences();
+    if (initialCache) {
+      return {
+        ...seed,
+        currentSemesterId: initialCache.currentSemesterId || seed.currentSemesterId,
+        version: typeof initialCache.version === 'number' ? initialCache.version : seed.version,
+        semesters:
+          Array.isArray(initialCache.semesters) && initialCache.semesters.length > 0
+            ? (initialCache.semesters as Semester[])
+            : seed.semesters,
+        courses: Array.isArray(initialCache.courses)
+          ? (initialCache.courses as Course[])
+          : seed.courses,
+        notices: Array.isArray(initialCache.notices)
+          ? (initialCache.notices as Notice[])
+          : seed.notices,
+        resources: Array.isArray(initialCache.resources)
+          ? (initialCache.resources as ResourceItem[])
+          : seed.resources,
+        tips: Array.isArray(initialCache.tips) ? (initialCache.tips as TipGuide[]) : seed.tips,
+        links: Array.isArray(initialCache.links) ? (initialCache.links as UsefulLink[]) : seed.links,
+        pages: Array.isArray(initialCache.pages) ? (initialCache.pages as CustomPage[]) : seed.pages,
+        comments: Array.isArray(initialCache.comments)
+          ? (initialCache.comments as HubComment[])
+          : seed.comments,
+        role: 'student',
+        reviews: [],
+        unreadNotificationIds: [],
+        settings: { ...seed.settings, ...(initialCache.settings || {}), ...localPrefs },
+      };
+    }
     return {
       ...seed,
       role: 'student',
@@ -274,13 +324,14 @@ export default function App() {
     () => Object.keys(loadVisitorPreferences()).length > 0
   );
   const [pinnedFeatureIds, setPinnedFeatureIds] = useState<string[]>(() => loadPinnedHomeFeatures());
-  const [cloudSeeded, setCloudSeeded] = useState(false);
+  const pinnedFeatureIdsRef = useRef<string[]>(pinnedFeatureIds);
+  const [cloudSeeded, setCloudSeeded] = useState(() => Boolean(initialCache?.cloudSeeded));
   const [cloudLoading, setCloudLoading] = useState(true);
   const [initializingCloud, setInitializingCloud] = useState(false);
   const isRealAdminRef = useRef(false);
-  const cloudSeededRef = useRef(false);
+  const cloudSeededRef = useRef(Boolean(initialCache?.cloudSeeded));
   const metaLoadedRef = useRef(false);
-  const cloudDefaultsRef = useRef<SiteSettings | null>(null);
+  const cloudDefaultsRef = useRef<SiteSettings | null>(initialCache?.settings || null);
   const latestSettingsRef = useRef<SiteSettings>(state.settings);
   const latestSemesterIdRef = useRef<string>(state.currentSemesterId);
   const latestVersionRef = useRef<number>(state.version);
@@ -289,9 +340,15 @@ export default function App() {
   const settingsSavingCountRef = useRef<number>(0);
   const settingsWriteResolversRef = useRef<Array<(ok: boolean) => void>>([]);
   const lastSavedMetaKeyRef = useRef<string>('');
+  const autoChatDriveUidRef = useRef<string | null>(null);
 
   const initialRoute = useMemo(() => parseRouteHash(typeof window !== 'undefined' ? window.location.hash : ''), []);
   const [activeTab, setActiveTab] = useState<NavTab>(initialRoute.tab);
+  const activeTabRef = useRef<NavTab>(initialRoute.tab);
+  activeTabRef.current = activeTab;
+  const [uploadTasks, setUploadTasks] = useState<UploadTask[]>([]);
+  const uploadSpeedRef = useRef<Map<string, { lastBytes: number; lastMs: number; speedBps: number }>>(new Map());
+  const uploadAutoDismissTimerRef = useRef<number | null>(null);
   const [selectedCourseId, setSelectedCourseId] = useState<string | null>(initialRoute.courseId);
   const [selectedPageSlug, setSelectedPageSlug] = useState<string | null>(initialRoute.pageSlug);
   const [selectedNoticeId, setSelectedNoticeId] = useState<string | null>(initialRoute.noticeId);
@@ -305,6 +362,7 @@ export default function App() {
   const [pushNotifications, setPushNotifications] = useState<PushNotification[]>([]);
   const [pushDeviceCount, setPushDeviceCount] = useState(0);
   const [recentlyViewed, setRecentlyViewed] = useState<RecentlyViewedItem[]>(() => loadRecentlyViewed(null));
+  const recentlyViewedRef = useRef<RecentlyViewedItem[]>(recentlyViewed);
   const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
       ? window.matchMedia('(prefers-color-scheme: dark)').matches
@@ -331,12 +389,15 @@ export default function App() {
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
 
   const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
-  const [textSizeMenuOpen, setTextSizeMenuOpen] = useState(false);
-  const [fontSizePreset, setFontSizePreset] = useState<FontSizePresetId>('default');
+  const [avatarImgError, setAvatarImgError] = useState(false);
   const [textScale, setTextScale] = useState<number>(() => {
     const localPrefs = loadVisitorPreferences();
     if (typeof localPrefs.textScale === 'number' && Number.isFinite(localPrefs.textScale)) {
       return Math.max(80, Math.min(140, Math.round(localPrefs.textScale)));
+    }
+    const cachedScale = initialCache?.settings?.textScale;
+    if (typeof cachedScale === 'number' && Number.isFinite(cachedScale)) {
+      return Math.max(80, Math.min(140, Math.round(cachedScale)));
     }
     return 100;
   });
@@ -346,6 +407,7 @@ export default function App() {
   const [contributeDefaultType, setContributeDefaultType] = useState<ContributionEntityType>('resource');
   const [contributeCourseId, setContributeCourseId] = useState<string>('');
   const [detailTarget, setDetailTarget] = useState<DetailTarget | null>(null);
+  const [profileTarget, setProfileTarget] = useState<ContributorProfileTarget | null>(null);
   const [previewFile, setPreviewFile] = useState<FilePreviewTarget | null>(null);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
@@ -355,7 +417,6 @@ export default function App() {
   const toastTimerRef = useRef<number | null>(null);
   const searchWrapRef = useRef<HTMLDivElement>(null);
   const avatarWrapRef = useRef<HTMLDivElement>(null);
-  const textSizeWrapRef = useRef<HTMLDivElement>(null);
 
   // Desktop gliding left-edge active indicator refs
   const sideNavRef = useRef<HTMLElement>(null);
@@ -408,9 +469,11 @@ export default function App() {
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
       setAuthUser(user);
+      setAvatarImgError(false);
       setAuthReady(true);
       if (!user) {
         clearDriveAccessToken();
+        autoChatDriveUidRef.current = null;
         setDriveConnected(false);
         setIsRealAdmin(false);
         isRealAdminRef.current = false;
@@ -554,13 +617,48 @@ export default function App() {
     return unsub;
   }, [authReady, authUser?.uid, authUser?.emailVerified, isRealAdmin]);
 
+  // Debounced public hub cache persistence so subsequent reloads render live data with zero stale flash
+  useEffect(() => {
+    if (!cloudSeeded) return;
+    const timer = window.setTimeout(() => {
+      savePublicHubCache({
+        currentSemesterId: state.currentSemesterId,
+        cloudSeeded: true,
+        version: state.version,
+        settings: cloudDefaultsRef.current || state.settings,
+        semesters: state.semesters,
+        courses: state.courses,
+        notices: state.notices,
+        resources: state.resources,
+        tips: state.tips,
+        links: state.links,
+        pages: state.pages,
+        comments: state.comments,
+      });
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [
+    cloudSeeded,
+    state.currentSemesterId,
+    state.version,
+    state.settings,
+    state.semesters,
+    state.courses,
+    state.notices,
+    state.resources,
+    state.tips,
+    state.links,
+    state.pages,
+    state.comments,
+  ]);
+
   // Single unified Firestore listener for Notes, Suggestions, Question Bank, Recordings, Doc Box & Event Photos
   useEffect(() => {
-    const unsub = subscribeHubItems((items) => {
+    const unsub = subscribeHubItems(Boolean(authReady && authUser?.emailVerified), (items) => {
       setHubItems(items);
     });
     return unsub;
-  }, []);
+  }, [authReady, authUser?.emailVerified]);
 
   // Track OS color scheme for 'system' ThemeMode
   useEffect(() => {
@@ -692,16 +790,22 @@ export default function App() {
     };
   }, [authReady, isRealAdmin]);
 
-  // Sync per-user Recently Viewed history (localStorage + Firestore userPrefs for signed-in users; sessionStorage for guests)
+  // Sync per-user Recently Viewed history (Home feature pins stay strictly browser-local)
   useEffect(() => {
     const uid = authUser?.uid || null;
-    const local = loadRecentlyViewed(uid);
-    setRecentlyViewed(local);
+    const localRecent = loadRecentlyViewed(uid);
+    const localPins = loadPinnedHomeFeatures();
+    recentlyViewedRef.current = localRecent;
+    pinnedFeatureIdsRef.current = localPins;
+    setRecentlyViewed(localRecent);
+    setPinnedFeatureIds(localPins);
     if (uid && authUser?.emailVerified) {
-      void loadUserRecentlyViewed(uid).then((remote) => {
-        if (remote && remote.length > 0) {
-          setRecentlyViewed(remote);
-          saveRecentlyViewed(remote, uid);
+      void loadUserPrefs(uid).then((remote) => {
+        if (!remote) return;
+        if (remote.recentlyViewed && remote.recentlyViewed.length > 0) {
+          recentlyViewedRef.current = remote.recentlyViewed;
+          setRecentlyViewed(remote.recentlyViewed);
+          saveRecentlyViewed(remote.recentlyViewed, uid);
         }
       });
     }
@@ -753,11 +857,40 @@ export default function App() {
     Object.entries(glassVars).forEach(([k, v]) => root.style.setProperty(k, v));
   }, [state.settings, themeMode, uiStyle, uiScale]);
 
-  // Apply root font scale variable from slider (defaults to 100%)
-  const activeFontPreset = resolveFontSizePreset(fontSizePreset);
+  // Apply root font scale variable (defaults to 100%)
   useEffect(() => {
     document.documentElement.style.setProperty('--hub-font-scale', String(textScale / 100));
   }, [textScale]);
+
+  // Keep browser tab title & favicon synced with Admin-configured website name and custom logo
+  useEffect(() => {
+    const b1 = (state.settings.brandLine1 || 'Agricultural').trim();
+    const b2 = (state.settings.brandLine2 || '').trim();
+    const sub =
+      state.settings.brandSubtitle !== undefined
+        ? state.settings.brandSubtitle.trim()
+        : 'Academic Materials';
+    const fullName = `${b1}${b2 ? ` ${b2}` : ''}`.trim() || 'Course Hub';
+    document.title = sub ? `${fullName} — ${sub}` : fullName;
+
+    const customLogo = (state.settings.logoUrl || '').trim();
+    let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if (customLogo) {
+      if (!link) {
+        link = document.createElement('link');
+        link.rel = 'icon';
+        document.head.appendChild(link);
+      }
+      link.href = customLogo;
+    } else if (link) {
+      link.remove();
+    }
+  }, [
+    state.settings.brandLine1,
+    state.settings.brandLine2,
+    state.settings.brandSubtitle,
+    state.settings.logoUrl,
+  ]);
 
   // Lightweight 30-second expiry sweep for timed notices & 24h Quick Share auto-delete
   useEffect(() => {
@@ -892,13 +1025,9 @@ export default function App() {
       if (avatarWrapRef.current && !avatarWrapRef.current.contains(e.target as Node)) {
         setAvatarMenuOpen(false);
       }
-      if (textSizeWrapRef.current && !textSizeWrapRef.current.contains(e.target as Node)) {
-        setTextSizeMenuOpen(false);
-      }
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setTextSizeMenuOpen(false);
         setAvatarMenuOpen(false);
         setSearchFocused(false);
       }
@@ -955,7 +1084,7 @@ export default function App() {
     });
     return () => window.cancelAnimationFrame(raf);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeNavKey, state.settings.density, fontSizePreset, themeMode, uiStyle, uiScale, state.pages.length]);
+  }, [activeNavKey, state.settings.density, textScale, themeMode, uiStyle, uiScale, state.pages.length]);
 
   useEffect(() => {
     const onResize = () => {
@@ -1043,8 +1172,45 @@ export default function App() {
     }
   };
 
+  const ensureStudentDriveConnected = async (quiet = false): Promise<boolean> => {
+    const existing = getDriveAccessToken();
+    if (existing) {
+      setDriveConnected(true);
+      return true;
+    }
+    if (!auth.currentUser) {
+      if (!quiet) {
+        await handleSignIn();
+      }
+      return Boolean(getDriveAccessToken());
+    }
+    try {
+      const { user, accessToken } = await connectCurrentStudentDrive(auth.currentUser.email);
+      const connected = Boolean(accessToken);
+      setDriveConnected(connected);
+      if (connected && !quiet) {
+        showToast(`Google Drive connected (${user.email}).`);
+      }
+      return connected;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (
+        !quiet &&
+        !msg.includes('popup-closed-by-user') &&
+        !msg.includes('cancelled-popup-request')
+      ) {
+        showToast(
+          msg.includes('popup-blocked')
+            ? 'Allow popups to connect your Google Drive.'
+            : 'Could not connect Google Drive. Please try again.'
+        );
+      }
+      return false;
+    }
+  };
+
   const handleConnectDrive = async () => {
-    await handleSignIn();
+    await ensureStudentDriveConnected(false);
   };
 
   const logActivity = (
@@ -1071,46 +1237,207 @@ export default function App() {
 
   const trackRecentItem = (entry: Omit<RecentlyViewedItem, 'viewedAt'>) => {
     const uid = authUser?.uid || null;
-    setRecentlyViewed((prev) => {
-      const next = pushRecentlyViewed(prev, entry);
-      saveRecentlyViewed(next, uid);
-      if (uid && authUser?.emailVerified && cloudSeededRef.current) {
-        void saveUserRecentlyViewed(uid, next).catch(() => {});
-      }
-      return next;
-    });
+    const next = pushRecentlyViewed(recentlyViewedRef.current, entry);
+    recentlyViewedRef.current = next;
+    setRecentlyViewed(next);
+    saveRecentlyViewed(next, uid);
+    if (uid && authUser?.emailVerified && cloudSeededRef.current) {
+      void saveUserPrefs(uid, {
+        recentlyViewed: next,
+      }).catch(() => {});
+    }
   };
 
   const handleClearRecentlyViewed = () => {
     const uid = authUser?.uid || null;
+    recentlyViewedRef.current = [];
     setRecentlyViewed([]);
     clearRecentlyViewedStorage(uid);
     if (uid && authUser?.emailVerified && cloudSeededRef.current) {
-      void saveUserRecentlyViewed(uid, []).catch(() => {});
+      void saveUserPrefs(uid, {
+        recentlyViewed: [],
+      }).catch(() => {});
     }
     showToast('Recently viewed history cleared.');
   };
 
+  const getSectionLabelForTab = (tab: NavTab): string => {
+    const match = PRIMARY_NAV.find((item) => item.id === tab);
+    if (match) return match.label;
+    if (tab === 'settings') return 'Settings';
+    if (tab === 'storage') return 'Storage';
+    if (tab === 'about') return 'About';
+    return 'Uploads';
+  };
+
+  useEffect(() => {
+    if (uploadAutoDismissTimerRef.current) {
+      window.clearTimeout(uploadAutoDismissTimerRef.current);
+      uploadAutoDismissTimerRef.current = null;
+    }
+    if (uploadTasks.length === 0) return;
+    const hasPending = uploadTasks.some((t) => t.status === 'queued' || t.status === 'uploading');
+    const hasErrors = uploadTasks.some((t) => t.status === 'error');
+    if (!hasPending && !hasErrors) {
+      uploadAutoDismissTimerRef.current = window.setTimeout(() => {
+        setUploadTasks([]);
+        uploadSpeedRef.current.clear();
+        uploadAutoDismissTimerRef.current = null;
+      }, 6000);
+    }
+    return () => {
+      if (uploadAutoDismissTimerRef.current) {
+        window.clearTimeout(uploadAutoDismissTimerRef.current);
+        uploadAutoDismissTimerRef.current = null;
+      }
+    };
+  }, [uploadTasks]);
+
+  const enqueueUploadTask = (
+    file: File,
+    sectionLabel: string,
+    opts?: { batchId?: string; status?: UploadTask['status'] }
+  ): string => {
+    const id = generateId('upl');
+    const now = Date.now();
+    const sizeBytes = Math.max(0, file.size || 0);
+    setUploadTasks((prev) => {
+      const cleaned = prev.some((t) => t.status === 'queued' || t.status === 'uploading')
+        ? prev
+        : prev.filter((t) => t.status === 'error').slice(-6);
+      return [
+        ...cleaned,
+        {
+          id,
+          batchId: opts?.batchId,
+          fileName: file.name,
+          sectionLabel,
+          sizeBytes,
+          loadedBytes: 0,
+          progressPct: 0,
+          status: opts?.status || 'uploading',
+          startedAtMs: now,
+        },
+      ];
+    });
+    uploadSpeedRef.current.set(id, { lastBytes: 0, lastMs: now, speedBps: 0 });
+    return id;
+  };
+
+  const updateUploadTaskProgress = (taskId: string, pct: number) => {
+    const clampedPct = Math.max(0, Math.min(99, Math.round(pct)));
+    const now = Date.now();
+    setUploadTasks((prev) =>
+      prev.map((task) => {
+        if (task.id !== taskId) return task;
+        const size = Math.max(1, task.sizeBytes || 0);
+        const loadedBytes = Math.min(size, Math.round((clampedPct / 100) * size));
+        const tracker = uploadSpeedRef.current.get(taskId);
+        let speedBps = tracker?.speedBps || 0;
+        if (tracker) {
+          const dtSec = (now - tracker.lastMs) / 1000;
+          const dBytes = loadedBytes - tracker.lastBytes;
+          if (dtSec >= 0.25 && dBytes > 0) {
+            const instant = dBytes / dtSec;
+            speedBps = speedBps > 0 ? speedBps * 0.65 + instant * 0.35 : instant;
+            uploadSpeedRef.current.set(taskId, { lastBytes: loadedBytes, lastMs: now, speedBps });
+          } else if (loadedBytes > 0 && speedBps === 0) {
+            const elapsedSec = Math.max(0.25, (now - task.startedAtMs) / 1000);
+            speedBps = loadedBytes / elapsedSec;
+          }
+        }
+        const remBytes = Math.max(0, size - loadedBytes);
+        const etaSeconds = speedBps > 0 ? remBytes / speedBps : undefined;
+        return {
+          ...task,
+          status: 'uploading',
+          progressPct: clampedPct,
+          loadedBytes,
+          speedBps: speedBps > 0 ? speedBps : undefined,
+          etaSeconds,
+        };
+      })
+    );
+  };
+
+  const completeUploadTask = (taskId: string) => {
+    uploadSpeedRef.current.delete(taskId);
+    setUploadTasks((prev) =>
+      prev.map((task) =>
+        task.id === taskId
+          ? {
+              ...task,
+              status: 'done',
+              progressPct: 100,
+              loadedBytes: task.sizeBytes,
+              etaSeconds: 0,
+            }
+          : task
+      )
+    );
+  };
+
+  const failUploadTask = (taskId: string, errMessage: string) => {
+    uploadSpeedRef.current.delete(taskId);
+    setUploadTasks((prev) =>
+      prev.map((task) =>
+        task.id === taskId
+          ? {
+              ...task,
+              status: 'error',
+              error: errMessage,
+              etaSeconds: undefined,
+            }
+          : task
+      )
+    );
+  };
+
+  const dismissFinishedUploads = () => {
+    setUploadTasks((prev) => prev.filter((t) => t.status === 'queued' || t.status === 'uploading'));
+  };
+
   const handleUploadDriveFile = async (
     file: File,
-    onProgress: (pct: number) => void
+    onProgress: (pct: number) => void,
+    options?: { preferUserDrive?: boolean; sectionLabel?: string; taskId?: string; skipDuplicatePrompt?: boolean }
   ): Promise<DriveUploadResult & { fileHash?: string; storageAccountId?: string; storageAccountEmail?: string; folderName?: string }> => {
-    const defaultAcct = isRealAdmin
-      ? storageAccounts.find((a) => a.isDefault && a.status !== 'disconnected') ||
-        storageAccounts.find((a) => a.status !== 'disconnected') ||
-        null
-      : null;
+    const label = options?.sectionLabel || getSectionLabelForTab(activeTabRef.current);
+    const taskId = options?.taskId || enqueueUploadTask(file, label, { status: 'uploading' });
+    const reportProgress = (pct: number) => {
+      updateUploadTaskProgress(taskId, pct);
+      onProgress(pct);
+    };
+
+    const defaultAcct =
+      !options?.preferUserDrive && isRealAdmin
+        ? storageAccounts.find((a) => a.isDefault && a.status !== 'disconnected') ||
+          storageAccounts.find((a) => a.status !== 'disconnected') ||
+          null
+        : null;
     const acctToken = defaultAcct ? getAccountDriveToken(defaultAcct.id) : null;
-    const token = acctToken || getDriveAccessToken();
+    let token = acctToken || getDriveAccessToken();
+    if (!token && auth.currentUser?.emailVerified) {
+      const connected = await ensureStudentDriveConnected(true);
+      if (connected) {
+        token = acctToken || getDriveAccessToken();
+      }
+    }
     if (!token) {
       setDriveConnected(false);
-      throw new Error('Google Drive session expired. Click Connect Drive to sign in again.');
+      failUploadTask(taskId, 'Google Drive authorization required.');
+      throw new Error('DRIVE_AUTH_REQUIRED');
     }
 
     // Compute SHA-256 hash and warn if identical file already exists
-    const fileHash = await computeFileSha256(file);
-    const dup = findDuplicateFileByHash(fileHash, state.resources, hubItems, state.notices);
-    if (dup) {
+    let fileHash = '';
+    try {
+      fileHash = await computeFileSha256(file);
+    } catch {
+      fileHash = '';
+    }
+    const dup = fileHash ? findDuplicateFileByHash(fileHash, state.resources, hubItems, state.notices) : null;
+    if (dup && !options?.skipDuplicatePrompt) {
       const reuse = await new Promise<boolean>((resolve) => {
         dupResolveRef.current = resolve;
         setConfirmDialog({
@@ -1126,9 +1453,11 @@ export default function App() {
         });
       });
       if (!reuse) {
+        failUploadTask(taskId, 'Cancelled (duplicate file).');
         throw new Error('Upload cancelled (duplicate file detected).');
       }
       if (dup.driveFileId || dup.url) {
+        completeUploadTask(taskId);
         showToast(`Reused existing file "${dup.title}" — zero extra storage used!`);
         return {
           fileId: dup.driveFileId || '',
@@ -1150,10 +1479,11 @@ export default function App() {
     const folderName = defaultAcct?.folderName || state.settings.driveFolderName || 'Agricultural Science 251 Uploads';
     try {
       const result = await uploadFileToDrive(token, file, {
-        folderId: isRealAdmin && !defaultAcct ? state.settings.driveFolderId || undefined : undefined,
+        folderId: isRealAdmin && !defaultAcct && !options?.preferUserDrive ? state.settings.driveFolderId || undefined : undefined,
         folderName,
-        onProgress,
+        onProgress: reportProgress,
       });
+      completeUploadTask(taskId);
       return {
         ...result,
         fileHash,
@@ -1168,17 +1498,22 @@ export default function App() {
           clearDriveAccessToken();
           setDriveConnected(false);
         }
-        throw new Error('Google Drive access expired. Click Connect Drive to reconnect.');
+        const msg = 'Google Drive access expired. Click Connect Drive to reconnect.';
+        failUploadTask(taskId, msg);
+        throw new Error(msg);
       }
+      const msg = err instanceof Error ? err.message : 'Upload failed.';
+      failUploadTask(taskId, msg);
       throw err;
     }
   };
 
   const handleUploadDriveAttachment = async (
     file: File,
-    onProgress: (pct: number) => void
+    onProgress: (pct: number) => void,
+    options?: { sectionLabel?: string; taskId?: string; skipDuplicatePrompt?: boolean }
   ): Promise<NoticeAttachment> => {
-    const uploaded = await handleUploadDriveFile(file, onProgress);
+    const uploaded = await handleUploadDriveFile(file, onProgress, options);
     return {
       id: generateId('att'),
       title: uploaded.fileName.replace(/\.[^.]+$/, ''),
@@ -1196,6 +1531,117 @@ export default function App() {
       fileName: uploaded.fileName,
       mimeType: uploaded.mimeType,
     };
+  };
+
+  const handleUploadChatDriveAttachment = async (
+    file: File,
+    onProgress: (pct: number) => void
+  ): Promise<NoticeAttachment> => {
+    const uploaded = await handleUploadDriveFile(file, onProgress, {
+      preferUserDrive: true,
+      sectionLabel: 'Group Chat',
+    });
+    return {
+      id: generateId('att'),
+      title: uploaded.fileName.replace(/\.[^.]+$/, ''),
+      fileType: uploaded.fileType,
+      sizeLabel: uploaded.sizeLabel,
+      sizeBytes: uploaded.sizeBytes,
+      fileHash: uploaded.fileHash,
+      url: uploaded.viewUrl,
+      downloadUrl: uploaded.downloadUrl,
+      driveFileId: uploaded.fileId,
+      storageProvider: uploaded.fileId ? 'drive' : 'link',
+      storageAccountId: uploaded.storageAccountId,
+      storageAccountEmail: uploaded.storageAccountEmail,
+      folderName: uploaded.folderName,
+      fileName: uploaded.fileName,
+      mimeType: uploaded.mimeType,
+    };
+  };
+
+  const handleStartEventPhotoUploads = (payload: {
+    files: File[];
+    eventName: string;
+    caption: string;
+    folderName?: string;
+    semesterId: string;
+    onPhotoUploaded?: (id: string) => void;
+  }) => {
+    const currentUser = authUser;
+    if (!currentUser) {
+      showToast('Sign in with your Google account to upload photos.');
+      return;
+    }
+    const batchId = generateId('batch');
+    const taskIds = payload.files.map((file, idx) =>
+      enqueueUploadTask(file, 'Event Photos', {
+        batchId,
+        status: idx === 0 ? 'uploading' : 'queued',
+      })
+    );
+    if (payload.files.length > 1) {
+      showToast(`Started uploading ${payload.files.length} photos in the background.`);
+    }
+
+    void (async () => {
+      let successCount = 0;
+      let failedCount = 0;
+      for (let i = 0; i < payload.files.length; i++) {
+        const file = payload.files[i];
+        const taskId = taskIds[i];
+        try {
+          updateUploadTaskProgress(taskId, 0);
+          const att = await handleUploadDriveAttachment(file, () => {}, {
+            sectionLabel: 'Event Photos',
+            taskId,
+          });
+          const isImg = file.type.startsWith('image/') || inferFileType(file.name) === 'IMG';
+          const inferred = inferFileType(file.name);
+          const safeFileType = inferred === 'LINK' ? 'PDF' : inferred;
+          const thumb = isImg
+            ? att.driveFileId
+              ? buildDriveThumbnailUrl(att.driveFileId, 1000)
+              : att.url
+            : undefined;
+          const created = await handleCreateHubItem({
+            kind: 'photo',
+            semesterId: payload.semesterId,
+            title: (payload.caption || file.name.replace(/\.[^.]+$/, '')).slice(0, 180),
+            description: payload.caption.slice(0, 600),
+            fileType: safeFileType,
+            sizeLabel: att.sizeLabel,
+            url: att.url,
+            downloadUrl: att.driveFileId ? buildDriveDownloadUrl(att.driveFileId) : att.downloadUrl,
+            driveFileId: att.driveFileId,
+            ...(thumb ? { thumbnailUrl: thumb } : {}),
+            storageProvider: 'drive',
+            fileName: file.name,
+            mimeType: file.type || 'application/octet-stream',
+            eventName: payload.eventName,
+            folderName: payload.folderName,
+            uploaderName: (currentUser.displayName || currentUser.email?.split('@')[0] || 'Student').slice(0, 80),
+            uploaderEmail: currentUser.email || undefined,
+            uploaderUid: currentUser.uid,
+          });
+          if (created?.id) {
+            payload.onPhotoUploaded?.(created.id);
+          }
+          successCount += 1;
+        } catch (err) {
+          failedCount += 1;
+          const msg = err instanceof Error ? err.message : 'Upload failed.';
+          failUploadTask(taskId, msg);
+        }
+      }
+      if (successCount > 0 && failedCount === 0) {
+        showToast(`Uploaded ${successCount} file${successCount > 1 ? 's' : ''} from your Google Drive!`);
+      } else if (successCount > 0 && failedCount > 0) {
+        showToast(`Uploaded ${successCount} file${successCount > 1 ? 's' : ''} (${failedCount} failed).`);
+      } else if (failedCount > 0) {
+        showToast(`Failed to upload ${failedCount} file${failedCount > 1 ? 's' : ''}.`);
+      }
+    })();
   };
 
   const handleSignOut = async () => {
@@ -1314,6 +1760,15 @@ export default function App() {
     setAvatarMenuOpen(false);
     setSearchFocused(false);
     setMobileSearchOpen(false);
+    if (
+      tab === 'chat' &&
+      authUser?.emailVerified &&
+      !getDriveAccessToken() &&
+      autoChatDriveUidRef.current !== authUser.uid
+    ) {
+      autoChatDriveUidRef.current = authUser.uid;
+      void ensureStudentDriveConnected(true);
+    }
   };
 
   const handleOpenNoticeAsPage = (noticeId: string) => {
@@ -1363,23 +1818,55 @@ export default function App() {
         ? Math.max(80, Math.min(140, Math.round(base.textScale)))
         : 100;
     setTextScale(resetScale);
-    const matchedPreset = FONT_SIZE_PRESETS.find((p) => Math.round(p.scale * 100) === resetScale);
-    setFontSizePreset(matchedPreset ? matchedPreset.id : 'default');
     showToast('Reset to site default appearance.');
   };
 
   const handleTogglePinFeature = (featureId: string, featureLabel?: string) => {
-    setPinnedFeatureIds((prev) => {
-      const exists = prev.includes(featureId);
-      const next = exists ? prev.filter((id) => id !== featureId) : [...prev, featureId];
-      savePinnedHomeFeatures(next);
+    const adminPinned = latestSettingsRef.current.homePinnedFeatures || [];
+    const isAdminPinned = adminPinned.includes(featureId);
+    if (isAdminPinned) {
       showToast(
-        exists
-          ? `Unpinned ${featureLabel ? `"${featureLabel}"` : 'feature'} from Home.`
-          : `Pinned ${featureLabel ? `"${featureLabel}"` : 'feature'} to Home.`
+        isRealAdminRef.current
+          ? `${featureLabel ? `"${featureLabel}"` : 'This feature'} is pinned for all. Use "Reorder & Pin for All" to unpin it globally.`
+          : `${featureLabel ? `"${featureLabel}"` : 'This feature'} is pinned by Admin and cannot be unpinned.`
       );
-      return next;
-    });
+      return;
+    }
+    const prev = pinnedFeatureIdsRef.current;
+    const hideToken = `-${featureId}`;
+    const exists = prev.includes(featureId);
+    const next = exists
+      ? prev.filter((id) => id !== featureId && id !== hideToken)
+      : [...prev.filter((id) => id !== hideToken), featureId];
+    const pinnedNow = !exists;
+
+    pinnedFeatureIdsRef.current = next;
+    setPinnedFeatureIds(next);
+    savePinnedHomeFeatures(next);
+    showToast(
+      pinnedNow
+        ? `Pinned ${featureLabel ? `"${featureLabel}"` : 'feature'} to Home (this browser only).`
+        : `Unpinned ${featureLabel ? `"${featureLabel}"` : 'feature'} from Home (this browser only).`
+    );
+  };
+
+  const handleAdminReorderFeatures = (nextOrder: string[]) => {
+    if (!requireAdmin()) return;
+    void handleUpdateSettings({ homeFeatureOrder: nextOrder }, true, true);
+    showToast('Home feature order saved for everyone.');
+  };
+
+  const handleAdminTogglePinFeature = (featureId: string, featureLabel?: string) => {
+    if (!requireAdmin()) return;
+    const prev = latestSettingsRef.current.homePinnedFeatures || [];
+    const exists = prev.includes(featureId);
+    const next = exists ? prev.filter((id) => id !== featureId) : [...prev, featureId];
+    void handleUpdateSettings({ homePinnedFeatures: next }, true, true);
+    showToast(
+      exists
+        ? `Removed global pin for ${featureLabel ? `"${featureLabel}"` : 'feature'}.`
+        : `Pinned ${featureLabel ? `"${featureLabel}"` : 'feature'} for all students.`
+    );
   };
 
   const handleUpdateSettings = (
@@ -1562,22 +2049,20 @@ export default function App() {
 
     void (async () => {
       try {
-        await upsertSemesterDoc(newSem);
-        if (archivedPrev) {
-          await upsertSemesterDoc({ ...archivedPrev, status: 'archived' });
-        }
-        for (const c of newCourses) {
-          await upsertCourseDoc(c);
-        }
-        for (const n of courseNoticesToArchive) {
-          await upsertNoticeDoc(n);
-        }
-        await saveHubMeta({
-          currentSemesterId: semId,
-          seeded: cloudSeededRef.current,
-          version: state.version,
-          settings: latestSettingsRef.current,
-        });
+        const semsToWrite = archivedPrev
+          ? [newSem, { ...archivedPrev, status: 'archived' as const }]
+          : [newSem];
+        await Promise.all([
+          upsertSemestersBatch(semsToWrite),
+          upsertCoursesBatch(newCourses),
+          upsertNoticesBatch(courseNoticesToArchive),
+          saveHubMeta({
+            currentSemesterId: semId,
+            seeded: cloudSeededRef.current,
+            version: state.version,
+            settings: latestSettingsRef.current,
+          }),
+        ]);
       } catch (err) {
         formatWriteErr('Failed to save semester to cloud.', err);
       }
@@ -1809,6 +2294,16 @@ export default function App() {
     return created.id;
   };
 
+  const handleUpdateCourse = (updated: Course) => {
+    if (!requireAdmin()) return;
+    setState((prev) => ({
+      ...prev,
+      courses: prev.courses.map((c) => (c.id === updated.id ? updated : c)),
+    }));
+    void upsertCourseDoc(updated).catch((err) => formatWriteErr('Could not update course.', err));
+    showToast(`Updated course "${updated.name}".`);
+  };
+
   const handleDeleteCourse = (courseId: string) => {
     if (!requireAdmin()) return;
     setState((prev) => ({ ...prev, courses: prev.courses.filter((c) => c.id !== courseId) }));
@@ -1821,16 +2316,25 @@ export default function App() {
       showToast('Only Admin can add, delete, or reorder tabs.');
       return;
     }
-    const orderById = new Map(next.map((c, idx) => [c.id, idx]));
+    const ordered = next.map((c, idx) => ({ ...c, order: idx }));
+    const orderById = new Map(ordered.map((c) => [c.id, c.order]));
     setState((prev) => ({
       ...prev,
       courses: prev.courses.map((c) =>
         orderById.has(c.id) ? { ...c, order: orderById.get(c.id) } : c
       ),
     }));
-    next.forEach((c, idx) => {
-      void upsertCourseDoc({ ...c, order: idx }).catch(() => {});
-    });
+    void upsertCoursesBatch(ordered).catch(() => {});
+  };
+
+  const handleUpdateSemester = (updated: Semester) => {
+    if (!requireAdmin()) return;
+    setState((prev) => ({
+      ...prev,
+      semesters: prev.semesters.map((s) => (s.id === updated.id ? updated : s)),
+    }));
+    void upsertSemesterDoc(updated).catch((err) => formatWriteErr('Could not rename semester.', err));
+    showToast(`Renamed semester to "${updated.name}".`);
   };
 
   const handleDeleteSemester = (semesterId: string) => {
@@ -1861,9 +2365,7 @@ export default function App() {
   const handleReorderSemesters = (next: Semester[]) => {
     const withOrder = next.map((s, i) => ({ ...s, order: i }));
     setState((prev) => ({ ...prev, semesters: withOrder }));
-    withOrder.forEach((s) => {
-      void upsertSemesterDoc(s).catch(() => {});
-    });
+    void upsertSemestersBatch(withOrder).catch(() => {});
   };
 
   const handleToggleArchiveSemester = (semesterId: string) => {
@@ -1927,7 +2429,7 @@ export default function App() {
     showToast(nextPinned ? 'Notice pinned to top.' : 'Notice unpinned.');
   };
 
-  const handleAddResource = (res: Omit<ResourceItem, 'id' | 'uploadedAt'>) => {
+  const handleAddResource = (res: Omit<ResourceItem, 'id' | 'uploadedAt'>): ResourceItem => {
     const created: ResourceItem = {
       ...res,
       id: generateId('res'),
@@ -1936,26 +2438,43 @@ export default function App() {
     setState((prev) => ({ ...prev, resources: [created, ...prev.resources] }));
     void upsertResourceDoc(created).catch((err) => formatWriteErr('Could not save resource to cloud.', err));
     showToast('Resource added.');
+    return created;
   };
 
   const handleSoftDeleteResource = (id: string) => {
-    if (!requireAdmin()) return;
     const target = state.resources.find((r) => r.id === id);
     if (!target) return;
+    const isAdminActor = isRealAdminRef.current;
+    const isOwnerActor =
+      isAdminActor ||
+      (Boolean(authUser?.uid) && target.uploaderUid === authUser?.uid) ||
+      (Boolean(target.quickShare) && loadOwnedQuickShareIds().includes(id));
+    if (!isOwnerActor) {
+      requireAdmin();
+      return;
+    }
     const nowIso = new Date().toISOString();
     const updated: ResourceItem = {
       ...target,
       deleted: true,
       deletedAt: nowIso,
-      deletedByUid: authUser?.uid,
-      deletedByName: 'Admin',
+      deletedByUid: isAdminActor ? authUser?.uid : authUser?.uid || 'guest',
+      deletedByName: isAdminActor
+        ? 'Admin'
+        : authUser?.displayName || target.uploadedBy || 'Uploader',
     };
     setState((prev) => ({
       ...prev,
       resources: prev.resources.map((r) => (r.id === id ? updated : r)),
     }));
-    void upsertResourceDoc(updated).catch((err) => formatWriteErr('Could not move file to Trashbox.', err));
-    showToast('File moved to Trashbox — restore or delete permanently anytime.');
+    void upsertResourceDoc(updated).catch((err) =>
+      formatWriteErr('Could not delete uploaded file.', err)
+    );
+    showToast(
+      isAdminActor
+        ? 'File moved to Trashbox — restore or delete permanently anytime.'
+        : `Deleted "${target.title}".`
+    );
   };
 
   const handleRestoreTrashedResource = (id: string) => {
@@ -2171,7 +2690,15 @@ export default function App() {
   };
 
   const handleDeleteHubItem = async (item: HubItem) => {
-    if (item.kind !== 'teacher' && !requireAdmin()) return;
+    const isOwner =
+      isRealAdmin ||
+      item.kind === 'teacher' ||
+      (Boolean(authUser?.uid) && item.uploaderUid === authUser?.uid) ||
+      (item.kind === 'docbox' && loadOwnedDocBoxIds().includes(item.id));
+    if (!isOwner) {
+      requireAdmin();
+      return;
+    }
     const finish = async (alsoDrive: boolean) => {
       setConfirmBusy(true);
       try {
@@ -2480,11 +3007,12 @@ export default function App() {
   };
 
   // --- Group Chat handlers ---
-  const handleSendChatMessage = async (text: string, replyTo?: ChatMessage | null) => {
+  const handleSendChatMessage = async (text: string, options?: SendChatOptions) => {
     if (!authUser?.emailVerified) {
       showToast('Sign in with a verified Google account to chat.');
       return;
     }
+    const replyTo = options?.replyTo;
     const msg: ChatMessage = {
       id: generateId('msg'),
       text,
@@ -2496,10 +3024,23 @@ export default function App() {
       replyToId: replyTo?.id,
       replyToSender: replyTo?.senderName,
       replyToText: replyTo?.text.slice(0, 80),
+      forwardedFrom: options?.forwardedFrom,
+      attachment: options?.attachment,
+      poll: options?.poll,
       reactions: {},
       pinned: false,
     };
     await createChatMessageDoc(msg);
+  };
+
+  const handleEditChatMessage = async (msg: ChatMessage, nextText: string) => {
+    if (!authUser?.emailVerified) return;
+    if (msg.senderUid !== authUser.uid) {
+      showToast('You can only edit your own messages.');
+      return;
+    }
+    await updateChatMessageTextDoc(msg.id, nextText);
+    showToast('Message updated.');
   };
 
   const handleToggleChatReaction = async (msg: ChatMessage, emoji: string) => {
@@ -2513,19 +3054,122 @@ export default function App() {
     await updateChatReactionsDoc(msg.id, prev);
   };
 
-  const handleToggleChatPin = async (msg: ChatMessage) => {
-    if (!requireAdmin()) return;
-    await updateChatPinDoc(msg.id, !msg.pinned);
-    logActivity('chat', msg.pinned ? 'Unpinned message' : 'Pinned message', msg.senderName, msg.text.slice(0, 80));
-    showToast(msg.pinned ? 'Message unpinned.' : 'Message pinned to top.');
+  const handleVoteChatPoll = async (msg: ChatMessage, optionIndex: number) => {
+    if (!authUser?.emailVerified || !msg.poll) return;
+    const key = String(optionIndex);
+    const prevVotes: Record<string, string[]> = {};
+    for (const [k, list] of Object.entries(msg.poll.votes || {})) {
+      prevVotes[k] = Array.isArray(list) ? [...list] : [];
+    }
+    const existing = new Set(prevVotes[key] || []);
+    const alreadyVotedThis = existing.has(authUser.uid);
+    if (!msg.poll.allowMultiple) {
+      for (const k of Object.keys(prevVotes)) {
+        prevVotes[k] = prevVotes[k].filter((uid) => uid !== authUser.uid);
+      }
+    }
+    if (alreadyVotedThis) {
+      prevVotes[key] = (prevVotes[key] || []).filter((uid) => uid !== authUser.uid);
+    } else {
+      prevVotes[key] = [...(prevVotes[key] || []).filter((uid) => uid !== authUser.uid), authUser.uid];
+    }
+    await updateChatPollDoc(msg.id, {
+      ...msg.poll,
+      votes: prevVotes,
+    });
+  };
+
+  const handleToggleChatPin = async (msg: ChatMessage, opts?: { notifyGroup?: boolean }) => {
+    if (!authUser?.emailVerified) {
+      showToast('Sign in with a verified Google account to pin or unpin messages.');
+      return;
+    }
+    const nextPinned = !msg.pinned;
+    if (!nextPinned && isChatMessagePinnedByAdmin(msg) && !isRealAdmin) {
+      showToast('Messages pinned by Admin cannot be unpinned.');
+      return;
+    }
+    const actorRole: 'admin' | 'student' = isRealAdmin ? 'admin' : 'student';
+    const rawStudentName = authUser.displayName || authUser.email?.split('@')[0] || 'Student';
+    const actorName = isRealAdmin
+      ? 'Admin'
+      : rawStudentName.trim().toLowerCase() === 'admin'
+        ? 'Student'
+        : rawStudentName;
+    await updateChatPinDoc(msg.id, nextPinned, actorName, actorRole);
+    logActivity('chat', nextPinned ? 'Pinned message' : 'Unpinned message', msg.senderName, msg.text.slice(0, 80));
+    if (nextPinned && opts?.notifyGroup && isRealAdmin) {
+      await handleSendPushBroadcast(
+        'Pinned in Batch Group Chat',
+        `${msg.senderName}: ${msg.text.slice(0, 140)}`,
+        '#/chat'
+      );
+    }
+    showToast(nextPinned ? 'Message pinned to top.' : 'Message unpinned.');
+  };
+
+  const handleUnpinAllChatMessages = async (pinnedMsgs: ChatMessage[]) => {
+    if (!authUser?.emailVerified) {
+      showToast('Sign in with a verified Google account to unpin messages.');
+      return;
+    }
+    if (pinnedMsgs.length === 0) return;
+    const removable = isRealAdmin
+      ? pinnedMsgs
+      : pinnedMsgs.filter((m) => !isChatMessagePinnedByAdmin(m));
+    if (removable.length === 0) {
+      showToast('Messages pinned by Admin cannot be unpinned.');
+      return;
+    }
+    await unpinAllChatMessagesDocs(removable.map((m) => m.id));
+    logActivity('chat', 'Unpinned messages', `${removable.length} messages`);
+    if (removable.length < pinnedMsgs.length) {
+      showToast(`Unpinned ${removable.length} message${removable.length === 1 ? '' : 's'}. Admin-pinned messages stay locked.`);
+    } else {
+      showToast('Unpinned all messages.');
+    }
   };
 
   const handleDeleteChatMessage = async (msg: ChatMessage) => {
     if (!authUser?.emailVerified) return;
+    if (!isRealAdmin && isChatMessagePinnedByAdmin(msg)) {
+      showToast('Messages pinned by Admin cannot be deleted.');
+      return;
+    }
     if (!isRealAdmin && msg.senderUid !== authUser.uid) return;
     await deleteChatMessageDoc(msg.id);
     logActivity('chat', 'Deleted message', msg.senderName, msg.text.slice(0, 80));
     showToast('Message deleted.');
+  };
+
+  const handleDeleteBulkChatMessages = (msgs: ChatMessage[]) => {
+    if (!authUser?.emailVerified || msgs.length === 0) return;
+    const allowed = msgs.filter(
+      (m) => isRealAdmin || (m.senderUid === authUser.uid && !isChatMessagePinnedByAdmin(m))
+    );
+    if (allowed.length === 0) {
+      showToast('Admin-pinned messages and others\' messages cannot be deleted.');
+      return;
+    }
+    setConfirmDialog({
+      title: `Delete ${allowed.length} Selected Message${allowed.length === 1 ? '' : 's'}?`,
+      description: 'Selected messages will be removed from the group chat for everyone.',
+      confirmLabel: 'Delete Selected',
+      confirmTone: 'danger',
+      onConfirm: async () => {
+        setConfirmBusy(true);
+        try {
+          for (const m of allowed) {
+            await deleteChatMessageDoc(m.id);
+          }
+          logActivity('chat', 'Deleted selected messages', `${allowed.length} messages`);
+          showToast(`Deleted ${allowed.length} message${allowed.length === 1 ? '' : 's'}.`);
+          setConfirmDialog(null);
+        } finally {
+          setConfirmBusy(false);
+        }
+      },
+    });
   };
 
   const handleDeleteAllChatMessages = () => {
@@ -2884,10 +3528,12 @@ export default function App() {
     showToast(`Switched to ${nextMode === 'dark' ? 'AMOLED Dark' : 'Light'} ${styleLabel}.`);
   };
 
+  const isFullscreenChat = activeTab === 'chat';
+
   return (
     <div className="relative min-h-screen text-[var(--hub-text)]">
-      {/* Ambient Liquid Glass gradient mesh refracted behind docks and cards (hidden in pure AMOLED dark mode) */}
-      {themeMode !== 'dark' && (
+      {/* Ambient Liquid Glass gradient mesh refracted behind docks and cards (hidden in pure AMOLED dark mode & fullscreen chat) */}
+      {themeMode !== 'dark' && !isFullscreenChat && (
         <div className="liquid-mesh-bg" aria-hidden="true">
           <div className="liquid-orb liquid-orb-blue" />
           <div className="liquid-orb liquid-orb-mint" />
@@ -2896,8 +3542,15 @@ export default function App() {
         </div>
       )}
 
-      <div className="relative z-10 min-h-screen flex min-[821px]:gap-3 min-[821px]:p-2.5">
+      <div
+        className={
+          isFullscreenChat
+            ? 'relative z-10 h-[100dvh] w-full overflow-hidden flex'
+            : 'relative z-10 min-h-screen flex min-[821px]:gap-3 min-[821px]:p-2.5'
+        }
+      >
         {/* --- DESKTOP SIDEBAR (>820px) --- */}
+        {!isFullscreenChat && (
         <aside className="hidden min-[821px]:flex flex-col w-[228px] shrink-0 glass-dock rounded-[14px] sticky top-2.5 h-[calc(100vh-20px)] z-30 overflow-hidden">
           {/* Brand Heading Logo */}
           <button
@@ -2905,7 +3558,13 @@ export default function App() {
             onClick={() => navigate('home')}
             className="cursor-pointer flex items-center justify-center pt-4 pb-3 px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--hub-accent)]/40"
           >
-            <BrandLockup logoUrl={state.settings.logoUrl} variant="sidebar" />
+            <BrandLockup
+              logoUrl={state.settings.logoUrl}
+              brandLine1={state.settings.brandLine1}
+              brandLine2={state.settings.brandLine2}
+              brandSubtitle={state.settings.brandSubtitle}
+              variant="sidebar"
+            />
           </button>
 
           {/* Grouped nav items with gliding active capsule */}
@@ -3061,6 +3720,16 @@ export default function App() {
                   })}
                 </div>
               )}
+              {!authUser && (
+                <button
+                  type="button"
+                  onClick={() => void handleSignIn()}
+                  className="m3-ripple-host cursor-pointer flex items-center gap-3 px-3.5 py-2.5 rounded-[16px] text-[0.9063rem] font-semibold text-[var(--hub-accent)] bg-[var(--hub-accent-soft)]/70 hover:bg-[var(--hub-accent-soft)] transition-colors text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--hub-accent)]/40 mb-1"
+                >
+                  <LogIn className="w-[19px] h-[19px] shrink-0" strokeWidth={2.1} />
+                  <span className="truncate whitespace-nowrap">Log in</span>
+                </button>
+              )}
               {SECONDARY_NAV.map((item) => {
                 const Icon = item.icon;
                 const isActive = activeTab === item.id;
@@ -3090,10 +3759,12 @@ export default function App() {
             </div>
           </nav>
         </aside>
+        )}
 
         {/* --- MAIN CONTENT COLUMN --- */}
         <div className="flex-1 min-w-0 flex flex-col">
-          {/* Sticky Top Bar (crisp, less roundish) */}
+          {/* Sticky Top Bar (hidden during fullscreen Group Chat) */}
+          {!isFullscreenChat && (
           <header className="sticky top-0 min-[821px]:top-2.5 z-20 px-2.5 pt-2 min-[821px]:p-0">
             <div className="glass-dock rounded-[10px] px-2.5 sm:px-3.5 h-[52px] flex items-center justify-between gap-1.5 sm:gap-2.5">
               {/* Mobile Logo */}
@@ -3102,7 +3773,13 @@ export default function App() {
                 onClick={() => navigate('home')}
                 className="min-[821px]:hidden flex items-center shrink-0 cursor-pointer min-w-0"
               >
-                <BrandLockup logoUrl={state.settings.logoUrl} variant="mobile" />
+                <BrandLockup
+                  logoUrl={state.settings.logoUrl}
+                  brandLine1={state.settings.brandLine1}
+                  brandLine2={state.settings.brandLine2}
+                  brandSubtitle={state.settings.brandSubtitle}
+                  variant="mobile"
+                />
               </button>
 
               {/* Wide Search Bar (Desktop) */}
@@ -3307,144 +3984,6 @@ export default function App() {
                 )}
               </RippleButton>
 
-              {/* UI & Text Size Quick Sliders ("Aa") */}
-              <div ref={textSizeWrapRef} className="relative">
-                <RippleButton
-                  aria-label={`Display scale: UI ${uiScale}%, Text ${textScale}%`}
-                  aria-expanded={textSizeMenuOpen}
-                  title="UI & Text size sliders"
-                  onClick={() => {
-                    setTextSizeMenuOpen((o) => !o);
-                    setAvatarMenuOpen(false);
-                  }}
-                  className={`h-8 sm:h-9 px-1.5 sm:px-2.5 rounded-full flex items-center justify-center gap-0.5 sm:gap-1 text-[0.8125rem] sm:text-[0.8438rem] font-bold tracking-tight transition-colors whitespace-nowrap shrink-0 border ${
-                    textScale !== 100 || uiScale !== 100
-                      ? 'bg-[var(--hub-accent-soft)] border-[var(--hub-accent)]/30 text-[var(--hub-accent)]'
-                      : 'border-transparent text-[var(--hub-text)] hover:bg-[var(--hub-hover-tint)]'
-                  }`}
-                >
-                  <span>Aa</span>
-                  {textScale !== 100 && (
-                    <span className="text-[0.6875rem] font-bold tabular-nums">
-                      {textScale}%
-                    </span>
-                  )}
-                </RippleButton>
-
-                {textSizeMenuOpen && (
-                  <div
-                    role="dialog"
-                    aria-label="UI and text size sliders"
-                    className="glass-popover absolute right-0 mt-2.5 w-[310px] rounded-[22px] p-4 z-40 hub-modal-anim space-y-4"
-                  >
-                    {/* UI Scale Slider */}
-                    <div>
-                      <div className="flex items-center justify-between gap-2 mb-1.5">
-                        <span className="text-[0.8438rem] font-bold text-[var(--hub-text)]">UI Size</span>
-                        <span className="text-[0.75rem] font-bold text-[var(--hub-accent)] tabular-nums">
-                          {uiScale}%
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={70}
-                        max={125}
-                        step={5}
-                        value={uiScale}
-                        aria-label="UI scale slider"
-                        onChange={(e) => {
-                          const next = Number(e.target.value);
-                          handleUpdateSettings({ uiScale: next });
-                        }}
-                        className="w-full accent-[var(--hub-accent)] cursor-pointer"
-                      />
-                      <div className="flex justify-between text-[0.6875rem] text-[var(--hub-text-muted)] tabular-nums mt-0.5">
-                        <span>70%</span>
-                        <span>100%</span>
-                        <span>125%</span>
-                      </div>
-                    </div>
-
-                    {/* Text Size Slider */}
-                    <div className="pt-2 border-t border-[var(--hub-border-subtle)]">
-                      <div className="flex items-center justify-between gap-2 mb-1.5">
-                        <span className="text-[0.8438rem] font-bold text-[var(--hub-text)]">Text Size</span>
-                        <span className="text-[0.75rem] font-bold text-[var(--hub-accent)] tabular-nums">
-                          {textScale}%
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={80}
-                        max={140}
-                        step={5}
-                        value={textScale}
-                        aria-label="Text size slider"
-                        onChange={(e) => {
-                          const next = Number(e.target.value);
-                          setTextScale(next);
-                          handleUpdateSettings({ textScale: next });
-                        }}
-                        className="w-full accent-[var(--hub-accent)] cursor-pointer"
-                      />
-                      <div className="flex justify-between text-[0.6875rem] text-[var(--hub-text-muted)] tabular-nums mt-0.5">
-                        <span>80%</span>
-                        <span>100%</span>
-                        <span>140%</span>
-                      </div>
-                    </div>
-
-                    {/* Quick Text Presets */}
-                    <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Text size presets">
-                      {FONT_SIZE_PRESETS.map((preset) => {
-                        const pct = Math.round(preset.scale * 100);
-                        const isSelected = textScale === pct;
-                        return (
-                          <RippleButton
-                            key={preset.id}
-                            aria-pressed={isSelected}
-                            onClick={() => {
-                              setFontSizePreset(preset.id);
-                              setTextScale(pct);
-                              handleUpdateSettings({ textScale: pct });
-                            }}
-                            className={`px-2.5 py-1.5 rounded-xl text-[0.75rem] font-semibold flex items-center justify-between gap-1 transition-colors border whitespace-nowrap ${
-                              isSelected
-                                ? 'bg-[var(--hub-accent-soft)] text-[var(--hub-accent)] border-[var(--hub-accent)]/40'
-                                : 'bg-[var(--hub-surface-soft)] text-[var(--hub-text)] border-[var(--hub-border-subtle)] hover:bg-[var(--hub-hover-tint)]'
-                            }`}
-                          >
-                            <span>{preset.label}</span>
-                            <span className="text-[0.6875rem] opacity-75 tabular-nums">{pct}%</span>
-                          </RippleButton>
-                        );
-                      })}
-                    </div>
-
-                    {(textScale !== 100 || uiScale !== 100) && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setFontSizePreset('default');
-                          setTextScale(100);
-                          handleUpdateSettings({ uiScale: 100, textScale: 100 });
-                          showToast('Reset UI & Text size to 100%.');
-                        }}
-                        className="cursor-pointer w-full py-1.5 rounded-xl text-[0.75rem] font-semibold text-[var(--hub-text-muted)] hover:bg-[var(--hub-hover-tint)] hover:text-[var(--hub-text)] flex items-center justify-center gap-1.5 transition-colors"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                        <span>Reset both to 100%</span>
-                      </button>
-                    )}
-                    <p className="text-[0.6875rem] text-[var(--hub-text-muted)] text-center pt-1 border-t border-[var(--hub-border-subtle)]">
-                      {isRealAdmin
-                        ? 'Admin: saves globally for all users.'
-                        : 'Saved in this browser only.'}
-                    </p>
-                  </div>
-                )}
-              </div>
-
               {/* Notification Bell with Unread / Pending Dot */}
               <RippleButton
                 aria-label={
@@ -3464,84 +4003,90 @@ export default function App() {
                 )}
               </RippleButton>
 
-              {/* Circular Avatar ("M") + Admin/Student Switch Menu */}
-              <div ref={avatarWrapRef} className="relative shrink-0">
-                <RippleButton
-                  aria-label="Account and view mode menu"
-                  aria-expanded={avatarMenuOpen}
-                  onClick={() => {
-                    setAvatarMenuOpen((o) => !o);
-                    setTextSizeMenuOpen(false);
-                  }}
-                  style={{
-                    backgroundColor: 'var(--hub-accent)',
-                    boxShadow: '0 6px 16px -4px rgba(0, 122, 255, 0.45), inset 0 1px 0 rgba(255,255,255,0.45)',
-                  }}
-                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-full text-white font-bold text-[0.8438rem] sm:text-[0.9063rem] flex items-center justify-center hover:brightness-105 transition"
-                >
-                  {state.settings.avatarInitial || 'M'}
-                </RippleButton>
+              {/* Top-right Sign In button (when logged out) OR Google Profile Photo Avatar + Account Menu (when logged in) */}
+              <div ref={avatarWrapRef} className="relative flex items-center gap-1 shrink-0">
+                {!authUser ? (
+                  <>
+                    <GoogleSignInButton
+                      compact
+                      label="Log in"
+                      onClick={() => void handleSignIn()}
+                      className="!h-8 sm:!h-9 !px-2.5 sm:!px-3.5"
+                    />
+                    <RippleButton
+                      aria-label="More navigation and settings"
+                      aria-expanded={avatarMenuOpen}
+                      onClick={() => setAvatarMenuOpen((o) => !o)}
+                      className="min-[821px]:hidden w-8 h-8 rounded-full flex items-center justify-center bg-[var(--hub-surface-soft)] border border-[var(--hub-border)] text-[var(--hub-text)] hover:bg-[var(--hub-hover-tint)]"
+                    >
+                      <Menu className="w-4 h-4" />
+                    </RippleButton>
+                  </>
+                ) : (
+                  <RippleButton
+                    aria-label="Account profile and view mode menu"
+                    aria-expanded={avatarMenuOpen}
+                    onClick={() => setAvatarMenuOpen((o) => !o)}
+                    style={
+                      authUser.photoURL && !avatarImgError
+                        ? undefined
+                        : {
+                            backgroundColor: 'var(--hub-accent)',
+                            boxShadow:
+                              '0 6px 16px -4px rgba(0, 122, 255, 0.45), inset 0 1px 0 rgba(255,255,255,0.45)',
+                          }
+                    }
+                    className="w-8 h-8 sm:w-9 sm:h-9 rounded-full overflow-hidden ring-2 ring-[var(--hub-accent)]/35 text-white font-bold text-[0.8438rem] sm:text-[0.9063rem] flex items-center justify-center hover:brightness-105 transition"
+                  >
+                    {authUser.photoURL && !avatarImgError ? (
+                      <img
+                        src={authUser.photoURL}
+                        alt={authUser.displayName || authUser.email || 'Account profile'}
+                        referrerPolicy="no-referrer"
+                        onError={() => setAvatarImgError(true)}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      (
+                        authUser.displayName ||
+                        authUser.email ||
+                        state.settings.avatarInitial ||
+                        'A'
+                      )
+                        .trim()
+                        .charAt(0)
+                        .toUpperCase()
+                    )}
+                  </RippleButton>
+                )}
 
                 {avatarMenuOpen && (
-                  <div className="glass-popover absolute right-0 mt-2.5 w-[276px] rounded-[22px] p-2 z-40 hub-modal-anim">
-                    <div className="px-3 py-2.5 border-b border-[var(--hub-border)]">
-                      <div className="text-[0.875rem] font-bold text-[var(--hub-text)] truncate">
-                        {isRealAdmin
-                          ? previewAsStudent
-                            ? 'Admin (Student Preview)'
-                            : 'Admin Signed In'
-                          : authUser
-                            ? authUser.displayName || 'Student Account'
-                            : 'Visitor Mode'}
-                      </div>
-                      <div className="text-[0.75rem] text-[var(--hub-text-muted)] truncate">
-                        {authUser
-                          ? authUser.email
-                          : 'Sign in for live notices & Drive uploads'}
-                      </div>
-                    </div>
-
-                    {/* Session-Only Text Size Strip inside Avatar Menu */}
-                    <div className="px-2.5 py-2.5 border-b border-[var(--hub-border)]">
-                      <div className="flex items-center justify-between mb-1.5 px-0.5">
-                        <span className="text-[0.75rem] font-semibold text-[var(--hub-text)]">
-                          Text Size
-                        </span>
-                        <span className="text-[0.6875rem] text-[var(--hub-text-muted)] tabular-nums">
-                          {activeFontPreset.label} · {activeFontPreset.percentLabel}
-                        </span>
-                      </div>
-                      <div
-                        className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[var(--hub-surface-soft)] border border-[var(--hub-border-subtle)]"
-                        role="group"
-                        aria-label="Text size presets in menu"
-                      >
-                        {FONT_SIZE_PRESETS.map((preset) => {
-                          const isSelected = fontSizePreset === preset.id;
-                          return (
-                            <button
-                              key={preset.id}
-                              type="button"
-                              aria-label={`${preset.label} (${preset.percentLabel})`}
-                              aria-pressed={isSelected}
-                              onClick={() => {
-                                setFontSizePreset(preset.id);
-                                showToast(
-                                  preset.id === 'default'
-                                    ? 'Text size reset to Default (100%)'
-                                    : `Text size: ${preset.label} (${preset.percentLabel}, session only)`
-                                );
-                              }}
-                              className={`cursor-pointer py-1.5 rounded-lg text-[0.75rem] font-bold transition-all whitespace-nowrap ${
-                                isSelected
-                                  ? 'glass-active-pill text-[var(--hub-accent)]'
-                                  : 'text-[var(--hub-text-muted)] hover:text-[var(--hub-text)]'
-                              }`}
-                            >
-                              {preset.shortLabel}
-                            </button>
-                          );
-                        })}
+                  <div className="glass-popover absolute right-0 top-full mt-2.5 w-[276px] rounded-[22px] p-2 z-40 hub-modal-anim">
+                    <div className="px-3 py-2.5 border-b border-[var(--hub-border)] flex items-center gap-2.5">
+                      {authUser?.photoURL && !avatarImgError && (
+                        <img
+                          src={authUser.photoURL}
+                          alt={authUser.displayName || 'Account'}
+                          referrerPolicy="no-referrer"
+                          onError={() => setAvatarImgError(true)}
+                          className="w-9 h-9 rounded-full object-cover shrink-0 border border-[var(--hub-border)]"
+                        />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[0.875rem] font-bold text-[var(--hub-text)] truncate">
+                          {isRealAdmin
+                            ? previewAsStudent
+                              ? 'Admin (Student Preview)'
+                              : authUser?.displayName || 'Admin Signed In'
+                            : authUser
+                              ? authUser.displayName || 'Student Account'
+                              : 'Visitor Mode'}
+                        </div>
+                        <div className="text-[0.75rem] text-[var(--hub-text-muted)] truncate">
+                          {authUser
+                            ? authUser.email
+                            : 'Sign in for live notices & Drive uploads'}
+                        </div>
                       </div>
                     </div>
 
@@ -3578,6 +4123,24 @@ export default function App() {
                         </button>
                       ) : (
                         <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAvatarMenuOpen(false);
+                              setProfileTarget({
+                                uid: authUser.uid,
+                                name: isRealAdmin
+                                  ? 'Admin'
+                                  : authUser.displayName || authUser.email?.split('@')[0] || 'Student',
+                                email: authUser.email || undefined,
+                                role: isRealAdmin ? 'admin' : 'student',
+                              });
+                            }}
+                            className="cursor-pointer w-full text-left px-3 py-2.5 rounded-xl text-[0.8438rem] font-semibold text-[var(--hub-accent)] hover:bg-[var(--hub-hover-tint)] flex items-center gap-2.5"
+                          >
+                            <UserCheck className="w-4 h-4" />
+                            <span>My Contribution Profile</span>
+                          </button>
                           {isRealAdmin && (
                             <button
                               type="button"
@@ -3779,11 +4342,18 @@ export default function App() {
               )}
             </div>
           )}
-        </header>
+          </header>
+          )}
 
         {/* Main Workspace Viewport */}
-        <main className="flex-1 px-3 min-[821px]:px-1 pt-3.5 pb-28 min-[821px]:pb-10 max-w-[1440px] w-full mx-auto">
-          {isRealAdmin && !cloudSeeded && !cloudLoading && (
+        <main
+          className={
+            isFullscreenChat
+              ? 'flex-1 w-full h-[100dvh] p-0 overflow-hidden'
+              : 'flex-1 px-3 min-[821px]:px-1 pt-3.5 pb-28 min-[821px]:pb-10 max-w-[1440px] w-full mx-auto'
+          }
+        >
+          {!isFullscreenChat && isRealAdmin && !cloudSeeded && !cloudLoading && (
             <div className="mb-3.5 hub-card rounded-[20px] px-4 py-3 flex flex-wrap items-center justify-between gap-3 border border-[var(--hub-accent)]/30 bg-[var(--hub-accent-soft)]">
               <div className="flex items-center gap-2.5 text-[0.8438rem] text-[var(--hub-text)]">
                 <CloudUpload className="w-4.5 h-4.5 text-[var(--hub-accent)] shrink-0" />
@@ -3800,6 +4370,14 @@ export default function App() {
               </RippleButton>
             </div>
           )}
+          {!isFullscreenChat && !hasInitialCacheRef.current && cloudLoading ? (
+            <div className="glass-card rounded-[24px] p-10 text-center space-y-2.5">
+              <div className="w-8 h-8 rounded-full border-2 border-[var(--hub-accent)] border-t-transparent animate-spin mx-auto" />
+              <p className="text-[0.8438rem] font-semibold text-[var(--hub-text-muted)]">
+                Loading live course hub...
+              </p>
+            </div>
+          ) : (
           <Suspense
             fallback={
               <div className="glass-card p-8 text-center text-[0.8125rem] font-medium text-[var(--hub-text-muted)]">
@@ -3807,10 +4385,20 @@ export default function App() {
               </div>
             }
           >
-          <div key={activeTab} className="hub-view-enter">
+          <div key={activeTab} className={isFullscreenChat ? 'h-full w-full' : 'hub-view-enter'}>
           {activeTab === 'home' && (
             <HomeView
               role={state.role}
+              authUser={
+                authUser
+                  ? {
+                      uid: authUser.uid,
+                      email: authUser.email,
+                      displayName: authUser.displayName,
+                    }
+                  : null
+              }
+              onSignIn={handleSignIn}
               settings={state.settings}
               themeMode={themeMode}
               courses={currentSemesterCourses}
@@ -3843,6 +4431,8 @@ export default function App() {
               onAddLink={() => navigate('links')}
               pinnedFeatureIds={pinnedFeatureIds}
               onTogglePinFeature={handleTogglePinFeature}
+              onAdminReorderFeatures={effectiveRole === 'admin' ? handleAdminReorderFeatures : undefined}
+              onAdminTogglePinFeature={effectiveRole === 'admin' ? handleAdminTogglePinFeature : undefined}
             />
           )}
 
@@ -3850,6 +4440,7 @@ export default function App() {
             <GroupChatView
               messages={chatMessages}
               typingUsers={chatTyping}
+              onlineUsers={onlineUsers}
               nowMs={nowMs}
               authUser={
                 authUser
@@ -3862,14 +4453,35 @@ export default function App() {
                   : null
               }
               isAdmin={isRealAdmin}
+              siteThemeMode={themeMode}
+              chatName={state.settings.chatName}
+              chatAvatarUrl={state.settings.chatAvatarUrl}
+              siteBrandName={`${state.settings.brandLine1} ${state.settings.brandLine2}`.trim()}
+              driveConnected={driveConnected}
+              maxDriveFileMb={state.settings.maxDriveFileMb ?? DEFAULT_MAX_DRIVE_FILE_MB}
+              onExitChat={() => navigate('home')}
               onSignIn={handleSignIn}
+              onUpdateChatBranding={
+                isRealAdmin ? (patch) => handleUpdateSettings(patch, true) : undefined
+              }
               onSendMessage={handleSendChatMessage}
+              onEditMessage={handleEditChatMessage}
               onToggleReaction={handleToggleChatReaction}
+              onVotePoll={handleVoteChatPoll}
               onTogglePin={handleToggleChatPin}
+              onUnpinAll={handleUnpinAllChatMessages}
               onDeleteMessage={handleDeleteChatMessage}
+              onDeleteBulkMessages={handleDeleteBulkChatMessages}
               onDeleteAllMessages={handleDeleteAllChatMessages}
+              onUploadDriveFile={handleUploadChatDriveAttachment}
+              onConnectDrive={async () => {
+                await ensureStudentDriveConnected(false);
+              }}
+              onPreviewFile={setPreviewFile}
               onTypingPing={handleChatTypingPing}
               onTypingStop={handleChatTypingStop}
+              onOpenUserProfile={setProfileTarget}
+              onToast={showToast}
             />
           )}
 
@@ -3971,6 +4583,7 @@ export default function App() {
               folders={state.settings.customTabs?.folders_notes}
               onUpdateFolders={(tabs) => handleUpdateCustomTabs('folders_notes', tabs)}
               onUpdateItem={handleUpdateHubItem}
+              onOpenUserProfile={setProfileTarget}
               onToast={showToast}
             />
           )}
@@ -4013,6 +4626,7 @@ export default function App() {
               folders={state.settings.customTabs?.folders_questions}
               onUpdateFolders={(tabs) => handleUpdateCustomTabs('folders_questions', tabs)}
               onUpdateItem={handleUpdateHubItem}
+              onOpenUserProfile={setProfileTarget}
               onToast={showToast}
             />
           )}
@@ -4046,6 +4660,7 @@ export default function App() {
               folders={state.settings.customTabs?.folders_recordings}
               onUpdateFolders={(tabs) => handleUpdateCustomTabs('folders_recordings', tabs)}
               onUpdateItem={handleUpdateHubItem}
+              onOpenUserProfile={setProfileTarget}
               onToast={showToast}
             />
           )}
@@ -4078,6 +4693,7 @@ export default function App() {
               folders={state.settings.customTabs?.folders_docbox}
               onUpdateFolders={(tabs) => handleUpdateCustomTabs('folders_docbox', tabs)}
               onUpdateItem={handleUpdateHubItem}
+              onOpenUserProfile={setProfileTarget}
               onToast={showToast}
             />
           )}
@@ -4102,12 +4718,14 @@ export default function App() {
               onSignIn={handleSignIn}
               onConnectDrive={handleConnectDrive}
               onUploadDriveFile={handleUploadDriveAttachment}
+              onStartBackgroundUploads={handleStartEventPhotoUploads}
               onCreateItem={handleCreateHubItem}
               onDeleteItem={handleDeleteHubItem}
               onDownloadItem={handleDownloadHubItem}
               folders={state.settings.customTabs?.folders_photos}
               onUpdateFolders={(tabs) => handleUpdateCustomTabs('folders_photos', tabs)}
               onUpdateItem={handleUpdateHubItem}
+              onOpenUserProfile={setProfileTarget}
               onToast={showToast}
             />
           )}
@@ -4134,15 +4752,40 @@ export default function App() {
               onUpdateItem={handleUpdateHubItem}
               onDeleteItem={handleDeleteHubItem}
               onSignIn={handleSignIn}
+              onOpenUserProfile={setProfileTarget}
               onToast={showToast}
             />
           )}
 
-          {activeTab === 'tools' && <ToolsView />}
+          {activeTab === 'tools' && (
+            <ToolsView
+              authUser={
+                authUser
+                  ? {
+                      uid: authUser.uid,
+                      email: authUser.email,
+                      displayName: authUser.displayName,
+                    }
+                  : null
+              }
+              onSignIn={handleSignIn}
+              courses={state.courses}
+              onToast={showToast}
+            />
+          )}
 
           {activeTab === 'courses' && (
             <CoursesView
               role={state.role}
+              authUser={
+                authUser
+                  ? {
+                      uid: authUser.uid,
+                      email: authUser.email,
+                      displayName: authUser.displayName,
+                    }
+                  : null
+              }
               themeMode={themeMode}
               semesters={state.semesters}
               currentSemesterId={state.currentSemesterId}
@@ -4158,6 +4801,7 @@ export default function App() {
               driveConnected={driveConnected}
               maxDriveFileMb={state.settings.maxDriveFileMb ?? DEFAULT_MAX_DRIVE_FILE_MB}
               allowStudentContributions={state.settings.allowStudentContributions !== false}
+              onSignIn={handleSignIn}
               onConnectDrive={handleConnectDrive}
               onUploadDriveFile={handleUploadDriveFile}
               onSwitchSemester={(id) => {
@@ -4166,7 +4810,9 @@ export default function App() {
               }}
               onCreateSemester={handleCreateSemester}
               onCreateCourse={handleCreateCourse}
+              onUpdateCourse={effectiveRole === 'admin' ? handleUpdateCourse : undefined}
               onDeleteCourse={isRealAdmin ? handleDeleteCourse : undefined}
+              onUpdateSemester={effectiveRole === 'admin' ? handleUpdateSemester : undefined}
               onDeleteSemester={isRealAdmin ? handleDeleteSemester : undefined}
               onReorderSemesters={handleReorderSemesters}
               onToggleArchiveSemester={isRealAdmin ? handleToggleArchiveSemester : undefined}
@@ -4215,8 +4861,19 @@ export default function App() {
               studentUploadEndpoint={state.settings.studentUploadEndpoint || ''}
               initialTab={noticesInitialTab}
               customCategoryTabs={state.settings.customTabs?.noticeCategories}
+              customTheoriesCategoryTabs={state.settings.customTabs?.noticeCategoriesTheories}
+              customPracticalCategoryTabs={
+                state.settings.customTabs?.noticeCategoriesPractical ??
+                state.settings.customTabs?.noticeCategories
+              }
               customTopTabs={state.settings.customTabs?.noticeTop}
               onUpdateCustomCategoryTabs={canEditTabs ? (tabs) => handleUpdateCustomTabs('noticeCategories', tabs) : undefined}
+              onUpdateCustomTheoriesCategoryTabs={
+                canEditTabs ? (tabs) => handleUpdateCustomTabs('noticeCategoriesTheories', tabs) : undefined
+              }
+              onUpdateCustomPracticalCategoryTabs={
+                canEditTabs ? (tabs) => handleUpdateCustomTabs('noticeCategoriesPractical', tabs) : undefined
+              }
               onUpdateCustomTopTabs={canEditTabs ? (tabs) => handleUpdateCustomTabs('noticeTop', tabs) : undefined}
               onAddGlobalCourse={canEditTabs ? handleAddGlobalCourse : undefined}
               onToggleNoticeComplete={handleToggleNoticeComplete}
@@ -4232,10 +4889,13 @@ export default function App() {
               onSoftDeleteNotice={handleSoftDeleteNotice}
               onRestoreTrashedNotice={handleRestoreTrashedNotice}
               onDeleteNoticePermanently={handleDeleteNoticePermanently}
+              onPreviewFile={setPreviewFile}
+              pinnedResources={currentSemesterResources.filter((r) => !r.deleted && (r.frequent || r.featured))}
+              onOpenResource={(item) => setDetailTarget({ type: 'resource', item })}
+              onOpenUserProfile={setProfileTarget}
               trashedResources={trashedResources}
               onRestoreTrashedResource={handleRestoreTrashedResource}
               onDeleteResourcePermanently={handleDeleteResource}
-              onPreviewFile={setPreviewFile}
               onToast={showToast}
             />
           )}
@@ -4353,6 +5013,7 @@ export default function App() {
               onDeleteNoticePermanently={handleDeleteNoticePermanently}
               onPreviewFile={setPreviewFile}
               onDownloadAttachment={handleDownloadNoticeAttachment}
+              onOpenUserProfile={setProfileTarget}
               onToast={showToast}
             />
           )}
@@ -4411,6 +5072,15 @@ export default function App() {
                 )}
                 themeMode={themeMode}
                 isAdmin={effectiveRole === 'admin'}
+                authUser={
+                  authUser
+                    ? {
+                        uid: authUser.uid,
+                        email: authUser.email,
+                        displayName: authUser.displayName,
+                      }
+                    : null
+                }
                 allowStudentComments={state.settings.allowStudentComments !== false}
                 driveConnected={driveConnected}
                 maxDriveFileMb={state.settings.maxDriveFileMb ?? DEFAULT_MAX_DRIVE_FILE_MB}
@@ -4421,6 +5091,7 @@ export default function App() {
                 onDeletePage={handleDeletePage}
                 onUploadDriveFile={handleUploadDriveAttachment}
                 onDeleteAttachment={handleDeletePageAttachment}
+                onSignIn={handleSignIn}
                 onConnectDrive={handleConnectDrive}
                 onOpenAdminPages={() => navigate('settings')}
                 onToast={showToast}
@@ -4435,6 +5106,7 @@ export default function App() {
               state={state}
               themeMode={rawThemeMode}
               effectiveThemeMode={themeMode}
+              textScale={textScale}
               authUser={
                 authUser
                   ? {
@@ -4496,7 +5168,8 @@ export default function App() {
           )}
           </div>
           </Suspense>
-          {state.settings.footerText && (
+          )}
+          {!isFullscreenChat && state.settings.footerText && (
             <footer className="mt-8 pt-4 border-t border-[var(--hub-border-subtle)] text-center text-[0.75rem] text-[var(--hub-text-subtle)]">
               {state.settings.footerText}
             </footer>
@@ -4505,7 +5178,8 @@ export default function App() {
         </div>
       </div>
 
-      {/* --- MOBILE FLOATING 5-TAB DOCK (<= 820px) --- */}
+      {/* --- MOBILE FLOATING 5-TAB DOCK (<= 820px; hidden during fullscreen Group Chat) --- */}
+      {!isFullscreenChat && (
       <nav
         ref={mobNavRef}
         aria-label="Mobile navigation"
@@ -4546,6 +5220,7 @@ export default function App() {
           );
         })}
       </nav>
+      )}
 
       {/* --- MODALS & BOTTOM SHEETS --- */}
       <DetailModal
@@ -4583,7 +5258,17 @@ export default function App() {
         onSoftDeleteResource={handleSoftDeleteResource}
         onDeleteResource={handleDeleteResource}
         onDeleteTip={handleDeleteTip}
+        onOpenUserProfile={setProfileTarget}
         onToast={showToast}
+      />
+
+      <UserProfileModal
+        target={profileTarget}
+        onClose={() => setProfileTarget(null)}
+        notices={state.notices}
+        resources={state.resources}
+        hubItems={hubItems}
+        chatMessages={chatMessages}
       />
 
       <FilePreviewModal
@@ -4702,12 +5387,26 @@ export default function App() {
         }}
       />
 
+      <UploadProgressBar
+        tasks={uploadTasks}
+        isFullscreenChat={isFullscreenChat}
+        onDismissFinished={dismissFinishedUploads}
+      />
+
       {/* Frosted Glass Snackbar Toast */}
       {toastMsg && (
         <div
           role="status"
           aria-live="polite"
-          className="glass-popover fixed bottom-[92px] min-[821px]:bottom-6 left-1/2 -translate-x-1/2 z-50 px-5 py-2.5 rounded-full text-[var(--hub-text)] text-[0.8438rem] font-semibold whitespace-nowrap max-w-[92vw] truncate hub-modal-anim"
+          className={`glass-popover fixed left-1/2 -translate-x-1/2 z-50 px-5 py-2.5 rounded-full text-[var(--hub-text)] text-[0.8438rem] font-semibold whitespace-nowrap max-w-[92vw] truncate hub-modal-anim ${
+            isFullscreenChat
+              ? uploadTasks.length > 0
+                ? 'bottom-[156px]'
+                : 'bottom-[74px]'
+              : uploadTasks.length > 0
+                ? 'bottom-[156px] min-[821px]:bottom-6'
+                : 'bottom-[92px] min-[821px]:bottom-6'
+          }`}
         >
           {toastMsg}
         </div>

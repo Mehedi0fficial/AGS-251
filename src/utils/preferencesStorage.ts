@@ -126,3 +126,130 @@ export function savePinnedHomeFeatures(ids: string[]): void {
     // Ignore storage quota errors
   }
 }
+
+const OWNED_DOCBOX_IDS_KEY = 'ag251_owned_docbox_ids_v1';
+const OWNED_QUICKSHARE_IDS_KEY = 'ag251_owned_quickshare_ids_v1';
+
+function loadOwnedIdList(storageKey: string): string[] {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return [];
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((id): id is string => typeof id === 'string' && id.trim().length > 0);
+  } catch {
+    return [];
+  }
+}
+
+function addOwnedIdToList(storageKey: string, id: string): string[] {
+  const existing = loadOwnedIdList(storageKey);
+  if (!id || !id.trim()) return existing;
+  const next = Array.from(new Set([id.trim(), ...existing])).slice(0, 200);
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(storageKey, JSON.stringify(next));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return next;
+}
+
+export function loadOwnedDocBoxIds(): string[] {
+  return loadOwnedIdList(OWNED_DOCBOX_IDS_KEY);
+}
+
+export function addOwnedDocBoxId(id: string): string[] {
+  return addOwnedIdToList(OWNED_DOCBOX_IDS_KEY, id);
+}
+
+export function loadOwnedQuickShareIds(): string[] {
+  return loadOwnedIdList(OWNED_QUICKSHARE_IDS_KEY);
+}
+
+export function addOwnedQuickShareId(id: string): string[] {
+  return addOwnedIdToList(OWNED_QUICKSHARE_IDS_KEY, id);
+}
+
+const PUBLIC_HUB_CACHE_KEY = 'ag251_public_hub_cache_v1';
+
+export interface PublicHubCacheSnapshot {
+  currentSemesterId?: string;
+  cloudSeeded?: boolean;
+  version?: number;
+  settings?: SiteSettings;
+  semesters?: unknown[];
+  courses?: unknown[];
+  notices?: unknown[];
+  resources?: unknown[];
+  tips?: unknown[];
+  links?: unknown[];
+  pages?: unknown[];
+  comments?: unknown[];
+  savedAt?: number;
+}
+
+export function loadPublicHubCache(): PublicHubCacheSnapshot | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(PUBLIC_HUB_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object') return null;
+    return parsed as PublicHubCacheSnapshot;
+  } catch {
+    return null;
+  }
+}
+
+export function savePublicHubCache(snapshot: PublicHubCacheSnapshot): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    // Strip large inline base64 blobs from local mirror cache so it stays super compact & fast (< 300KB)
+    const compactResources = Array.isArray(snapshot.resources)
+      ? snapshot.resources.map((item) => {
+          if (!item || typeof item !== 'object') return item;
+          const r = item as Record<string, unknown>;
+          if (typeof r.dataContent === 'string' && r.dataContent.length > 16000) {
+            const { dataContent: _omit, ...rest } = r;
+            return rest;
+          }
+          return r;
+        })
+      : undefined;
+    const compactNotices = Array.isArray(snapshot.notices)
+      ? snapshot.notices.map((item) => {
+          if (!item || typeof item !== 'object') return item;
+          const n = item as Record<string, unknown>;
+          if (Array.isArray(n.attachments)) {
+            return {
+              ...n,
+              attachments: n.attachments.map((att) => {
+                if (!att || typeof att !== 'object') return att;
+                const a = att as Record<string, unknown>;
+                if (typeof a.dataContent === 'string' && a.dataContent.length > 16000) {
+                  const { dataContent: _omit, ...rest } = a;
+                  return rest;
+                }
+                return a;
+              }),
+            };
+          }
+          return n;
+        })
+      : undefined;
+
+    const payload: PublicHubCacheSnapshot = {
+      ...snapshot,
+      resources: compactResources ?? snapshot.resources,
+      notices: compactNotices ?? snapshot.notices,
+      savedAt: Date.now(),
+    };
+    window.localStorage.setItem(PUBLIC_HUB_CACHE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+

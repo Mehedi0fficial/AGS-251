@@ -1,5 +1,12 @@
 import { initializeApp } from 'firebase/app';
-import { GoogleAuthProvider, getAuth, signInWithPopup, signOut as firebaseSignOut, type User } from 'firebase/auth';
+import {
+  GoogleAuthProvider,
+  getAuth,
+  reauthenticateWithPopup,
+  signInWithPopup,
+  signOut as firebaseSignOut,
+  type User,
+} from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
@@ -99,6 +106,56 @@ export async function signInWithGoogleAndDrive(): Promise<{
   accessToken: string | null;
 }> {
   const result = await signInWithPopup(auth, googleProvider);
+  const credential = GoogleAuthProvider.credentialFromResult(result);
+  const token = credential?.accessToken || null;
+  if (token) {
+    setDriveAccessToken(token);
+    if (result.user.email) {
+      setAccountDriveToken(`acct-${result.user.uid}`, result.user.email, token);
+    }
+  }
+  return { user: result.user, accessToken: token };
+}
+
+/**
+ * Fetches a protected backend route with the current user's short-lived Firebase ID token.
+ */
+export async function authFetch(
+  input: string,
+  init: RequestInit = {}
+): Promise<Response> {
+  await auth.authStateReady();
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('Sign in with Google to use this feature.');
+  }
+  const token = await user.getIdToken();
+  const headers = new Headers(init.headers);
+  headers.set('Authorization', `Bearer ${token}`);
+  if (typeof init.body === 'string' && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  return fetch(input, { ...init, headers });
+}
+
+/**
+ * Automatically connects/reconnects Google Drive for the currently signed-in student's
+ * Google ID (email) using login_hint so they don't get prompted to switch accounts.
+ */
+export async function connectCurrentStudentDrive(preferredEmail?: string | null): Promise<{
+  user: User;
+  accessToken: string | null;
+}> {
+  const current = auth.currentUser;
+  const targetEmail = preferredEmail?.trim() || current?.email || undefined;
+  const studentProvider = new GoogleAuthProvider();
+  studentProvider.addScope(GOOGLE_DRIVE_SCOPE);
+  if (targetEmail) {
+    studentProvider.setCustomParameters({ login_hint: targetEmail });
+  }
+  const result = current
+    ? await reauthenticateWithPopup(current, studentProvider)
+    : await signInWithPopup(auth, studentProvider);
   const credential = GoogleAuthProvider.credentialFromResult(result);
   const token = credential?.accessToken || null;
   if (token) {

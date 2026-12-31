@@ -1,4 +1,5 @@
-import { useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
+import QRCode from 'qrcode';
 import {
   ArrowUpDown,
   Cloud,
@@ -10,12 +11,15 @@ import {
   FolderUp,
   HardDrive,
   Link2,
+  Maximize2,
   Presentation,
+  QrCode,
   Trash2,
   Upload,
   User,
+  X,
 } from 'lucide-react';
-import type { CustomTabDef, HubItem, NoticeAttachment, UserRole } from '../types';
+import type { ContributorProfileTarget, CustomTabDef, HubItem, NoticeAttachment, UserRole } from '../types';
 import { MAX_INLINE_FILE_BYTES } from '../firebase';
 import {
   FILE_SORT_OPTIONS,
@@ -29,9 +33,12 @@ import {
 } from '../utils/hubLogic';
 import { uploadStudentFileViaBridge } from '../utils/googleDrive';
 import { computeSectionFileStats } from '../utils/fileHash';
+import { addOwnedDocBoxId, loadOwnedDocBoxIds } from '../utils/preferencesStorage';
+import { GoogleSignInButton } from './GoogleSignInButton';
 import { ResourceTypeBadge, downloadResourceItem } from './Icons';
 import type { FilePreviewTarget } from './FilePreviewModal';
 import { RippleButton } from './Ripple';
+import { UploadErrorAlert } from './UploadErrorAlert';
 import {
   FolderBar,
   MoveToFolderButton,
@@ -58,6 +65,7 @@ interface DocBoxViewProps {
   onDeleteItem: (item: HubItem) => void;
   onDownloadItem?: (item: HubItem) => void;
   onPreviewFile?: (file: FilePreviewTarget) => void;
+  onOpenUserProfile?: (target: ContributorProfileTarget) => void;
   onToast: (msg: string) => void;
 }
 
@@ -80,6 +88,7 @@ export function DocBoxView({
   onDeleteItem,
   onDownloadItem,
   onPreviewFile,
+  onOpenUserProfile,
   onToast,
 }: DocBoxViewProps) {
   const isAdmin = role === 'admin';
@@ -93,10 +102,37 @@ export function DocBoxView({
   const [activeFolderId, setActiveFolderId] = useState<string>('all');
   const [onlyMine, setOnlyMine] = useState(false);
   const [recentUploadIds, setRecentUploadIds] = useState<string[]>([]);
+  const [ownedIds, setOwnedIds] = useState<string[]>(() => loadOwnedDocBoxIds());
+  const [qrDataUrl, setQrDataUrl] = useState<string>('');
+  const [qrExpanded, setQrExpanded] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadPct, setUploadPct] = useState(0);
   const [error, setError] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const docBoxUrl = useMemo(() => {
+    if (typeof window === 'undefined') return '#/docbox';
+    return `${window.location.origin}${window.location.pathname}#/docbox`;
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void QRCode.toDataURL(docBoxUrl, {
+      width: 360,
+      margin: 2,
+      errorCorrectionLevel: 'M',
+      color: { dark: '#0f172a', light: '#ffffff' },
+    })
+      .then((url) => {
+        if (active) setQrDataUrl(url);
+      })
+      .catch(() => {
+        if (active) setQrDataUrl('');
+      });
+    return () => {
+      active = false;
+    };
+  }, [docBoxUrl]);
 
   const activeFolderLabel = useMemo(() => {
     if (activeFolderId === 'all' || activeFolderId === '__unfiled__') return undefined;
@@ -151,7 +187,10 @@ export function DocBoxView({
     [allDocs, recentUploadIds]
   );
 
-  const canDelete = (_it: HubItem) => isAdmin;
+  const canDelete = (it: HubItem) =>
+    isAdmin ||
+    (Boolean(authUser?.uid) && it.uploaderUid === authUser?.uid) ||
+    ownedIds.includes(it.id);
 
   const uploadAndPublish = async (file: File) => {
     setError('');
@@ -233,7 +272,9 @@ export function DocBoxView({
         };
       } else {
         setError(
-          'Without login, direct upload supports up to 450 KB. For larger files (150 MB+), paste a share link (Google Drive, OneDrive, Dropbox, etc.) below.'
+          !authUser
+            ? 'Files over 450 KB require Google Drive upload. Please log in with Google to upload large files, or paste a share link below.'
+            : 'Connect Google Drive to upload files over 450 KB, or paste a share link below.'
         );
         return;
       }
@@ -257,7 +298,8 @@ export function DocBoxView({
         uploaderEmail: authUser?.email || undefined,
         uploaderUid: authUser?.uid || 'guest',
       });
-      if (created && typeof created === 'object' && 'id' in created && canDelete(created)) {
+      if (created && typeof created === 'object' && 'id' in created) {
+        setOwnedIds(addOwnedDocBoxId(created.id));
         setRecentUploadIds((prev) => [created.id, ...prev].slice(0, 8));
       }
 
@@ -307,7 +349,8 @@ export function DocBoxView({
         uploaderEmail: authUser?.email || undefined,
         uploaderUid: authUser?.uid || 'guest',
       });
-      if (created && typeof created === 'object' && 'id' in created && canDelete(created)) {
+      if (created && typeof created === 'object' && 'id' in created) {
+        setOwnedIds(addOwnedDocBoxId(created.id));
         setRecentUploadIds((prev) => [created.id, ...prev].slice(0, 8));
       }
       setTitle('');
@@ -368,6 +411,13 @@ export function DocBoxView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {!authUser && onSignIn && (
+            <GoogleSignInButton
+              compact
+              label="Log in"
+              onClick={() => void onSignIn()}
+            />
+          )}
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--hub-surface-soft)] border border-[var(--hub-border)] text-[var(--hub-text-muted)] text-[0.7188rem] font-semibold tabular-nums">
             <HardDrive className="w-3 h-3" />
             {sectionStats.label}
@@ -394,6 +444,67 @@ export function DocBoxView({
                 Connect Google Drive
               </button>
             )
+          )}
+        </div>
+      </div>
+
+      {/* Direct QR Code Access Card */}
+      <div className="glass-card p-3.5 sm:p-4 flex flex-col sm:flex-row items-center justify-between gap-3.5">
+        <div className="flex items-center gap-3.5 min-w-0 w-full sm:w-auto">
+          {qrDataUrl ? (
+            <button
+              type="button"
+              onClick={() => setQrExpanded(true)}
+              aria-label="Enlarge Document Box QR Code"
+              title="Click to enlarge QR code for projector"
+              className="cursor-pointer shrink-0 rounded-xl bg-white p-1.5 border border-[var(--hub-border)] shadow-sm hover:scale-[1.03] transition-transform"
+            >
+              <img
+                src={qrDataUrl}
+                alt="QR code to open Document Box"
+                className="w-[72px] h-[72px] sm:w-[80px] sm:h-[80px] block"
+              />
+            </button>
+          ) : (
+            <span className="w-[76px] h-[76px] rounded-xl bg-[var(--hub-surface-soft)] border border-[var(--hub-border)] flex items-center justify-center shrink-0 text-[var(--hub-accent)]">
+              <QrCode className="w-8 h-8" />
+            </span>
+          )}
+          <div className="min-w-0 flex-1">
+            <div className="inline-flex items-center gap-1.5 text-[0.875rem] font-bold text-[var(--hub-text)]">
+              <QrCode className="w-4 h-4 text-[var(--hub-accent)] shrink-0" />
+              <span>Scan to Open Document Box</span>
+            </div>
+            <p className="text-[0.75rem] text-[var(--hub-text-muted)] mt-0.5 leading-snug">
+              Scan this QR code from any phone camera to jump straight to this page and drop your slides.
+            </p>
+            <p className="text-[0.6875rem] text-[var(--hub-text-subtle)] mt-1 truncate font-mono">
+              {docBoxUrl}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto justify-end">
+          <button
+            type="button"
+            onClick={() => {
+              void navigator.clipboard?.writeText(docBoxUrl);
+              onToast('Document Box link copied!');
+            }}
+            className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-2 rounded-[10px] text-[0.75rem] font-semibold bg-[var(--hub-surface-soft)] border border-[var(--hub-border)] text-[var(--hub-text)] hover:text-[var(--hub-accent)]"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            <span>Copy Link</span>
+          </button>
+          {qrDataUrl && (
+            <button
+              type="button"
+              onClick={() => setQrExpanded(true)}
+              className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-2 rounded-[10px] text-[0.75rem] font-semibold bg-[var(--hub-accent-soft)] text-[var(--hub-accent)] hover:brightness-95"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+              <span>Enlarge QR</span>
+            </button>
           )}
         </div>
       </div>
@@ -446,7 +557,7 @@ export function DocBoxView({
           <p className="text-[0.9375rem] font-bold text-[var(--hub-text)]">
             {uploading
               ? `Uploading${uploadPct > 0 ? ` ${uploadPct}%` : '...'}`
-              : 'Drop PPTX, PDF, DOCX, or Image here'}
+              : 'Drop any file here (slides, PDF, video, ZIP, image, etc.)'}
           </p>
           <p className="text-[0.75rem] text-[var(--hub-text-muted)] mt-1">
             {driveConnected
@@ -479,11 +590,11 @@ export function DocBoxView({
           </RippleButton>
         </div>
 
-        {error && (
-          <p className="text-[0.7813rem] font-medium text-[var(--hub-red)] bg-[var(--hub-red-soft)] px-3 py-2 rounded-[10px]">
-            {error}
-          </p>
-        )}
+        <UploadErrorAlert
+          message={error}
+          showSignIn={!authUser && /log in|sign in|450 KB|Drive/i.test(error)}
+          onSignIn={onSignIn}
+        />
       </div>
 
       {/* Recently Uploaded Banner with instant Delete action */}
@@ -510,7 +621,7 @@ export function DocBoxView({
                 <span className="font-semibold text-[var(--hub-text)] max-w-[180px] truncate">
                   {it.title}
                 </span>
-                {isAdmin && (
+                {canDelete(it) && (
                   <button
                     type="button"
                     onClick={() => onDeleteItem(it)}
@@ -626,7 +737,26 @@ export function DocBoxView({
                           <span aria-hidden="true">·</span>
                         </>
                       )}
-                      <span>{it.uploaderName}</span>
+                      {onOpenUserProfile ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenUserProfile({
+                              uid: it.uploaderUid,
+                              name: it.uploaderName,
+                              email: it.uploaderEmail,
+                              studentId: it.studentId,
+                              role: it.uploaderName === 'Admin' ? 'admin' : 'student',
+                            });
+                          }}
+                          className="cursor-pointer font-semibold text-[var(--hub-accent)] hover:underline"
+                        >
+                          {it.uploaderName}
+                        </button>
+                      ) : (
+                        <span>{it.uploaderName}</span>
+                      )}
                       <span aria-hidden="true">·</span>
                       <span>{it.sizeLabel}</span>
                       <span aria-hidden="true">·</span>
@@ -709,6 +839,57 @@ export function DocBoxView({
           </div>
         )}
       </div>
+
+      {/* Fullscreen Projector QR Modal */}
+      {qrExpanded && qrDataUrl && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Document Box QR Code"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setQrExpanded(false);
+          }}
+          className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div className="glass-card w-full max-w-sm rounded-[24px] p-5 text-center space-y-3 border border-[var(--hub-border)] shadow-2xl">
+            <div className="flex items-center justify-between gap-2">
+              <div className="inline-flex items-center gap-2 text-[0.9375rem] font-extrabold text-[var(--hub-text)]">
+                <QrCode className="w-4 h-4 text-[var(--hub-accent)]" />
+                <span>Document Box QR Code</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQrExpanded(false)}
+                aria-label="Close QR modal"
+                className="cursor-pointer w-8 h-8 rounded-full flex items-center justify-center text-[var(--hub-text-muted)] hover:bg-[var(--hub-hover-tint)] hover:text-[var(--hub-text)]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="bg-white rounded-2xl p-4 inline-block border border-[var(--hub-border)] shadow-sm">
+              <img
+                src={qrDataUrl}
+                alt="Large QR code to open Document Box"
+                className="w-64 h-64 block"
+              />
+            </div>
+            <p className="text-[0.8125rem] text-[var(--hub-text-muted)] leading-relaxed">
+              Scan to open Instant Document Box directly on your phone.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                void navigator.clipboard?.writeText(docBoxUrl);
+                onToast('Document Box link copied!');
+              }}
+              className="cursor-pointer w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[var(--hub-accent)] text-white text-[0.8125rem] font-semibold hover:brightness-95"
+            >
+              <Copy className="w-4 h-4" />
+              <span>Copy Document Box Link</span>
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

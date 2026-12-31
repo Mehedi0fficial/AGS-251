@@ -11,17 +11,21 @@ import {
   Layers,
   Minimize2,
   Presentation,
+  Scale,
   type LucideIcon,
 } from 'lucide-react';
+import type { Course } from '../types';
 import { ImageToPdfTool } from './tools/ImageToPdfTool';
 import { PdfOrganizerTool } from './tools/PdfOrganizerTool';
 import { TocMakerTool } from './tools/TocMakerTool';
 import { CoverMakerTool } from './tools/CoverMakerTool';
 import { SlideConvertersTool } from './tools/SlideConvertersTool';
 import { SizeReducerTool } from './tools/SizeReducerTool';
+import { DecisionTriageTool } from './tools/DecisionTriageTool';
 import { RippleButton } from './Ripple';
 
 type ToolId =
+  | 'decision-triage'
   | 'image-to-pdf'
   | 'pdf-organizer'
   | 'toc-index'
@@ -41,6 +45,15 @@ interface ToolCardMeta {
 }
 
 const TOOL_ITEMS: ToolCardMeta[] = [
+  {
+    id: 'decision-triage',
+    title: 'Smart Sort, Score & Decide',
+    description:
+      'Triage notices, grade assignment drafts against rubrics, and track urgent study tasks.',
+    category: 'Smart Triage',
+    icon: Scale,
+    toneClass: 'bg-sky-500/12 text-sky-600 dark:text-sky-400',
+  },
   {
     id: 'image-to-pdf',
     title: 'Image to PDF Converter',
@@ -107,7 +120,19 @@ const TOOL_ITEMS: ToolCardMeta[] = [
   },
 ];
 
-export function ToolsView() {
+interface ToolsViewProps {
+  authUser?: { uid: string; email: string | null; displayName: string | null } | null;
+  onSignIn?: () => Promise<void>;
+  courses?: Course[];
+  onToast?: (msg: string) => void;
+}
+
+export function ToolsView({
+  authUser = null,
+  onSignIn,
+  courses = [],
+  onToast,
+}: ToolsViewProps) {
   const [activeTool, setActiveTool] = useState<ToolId | null>(null);
   const currentMeta = TOOL_ITEMS.find((t) => t.id === activeTool) || null;
 
@@ -132,14 +157,14 @@ export function ToolsView() {
             <p className="text-[0.8438rem] text-[var(--hub-text-muted)] mt-0.5">
               {currentMeta
                 ? currentMeta.description
-                : '8 fast student document tools — everything runs privately in your browser with no file upload limit.'}
+                : '9 student productivity tools for smart notice triage, rubric scoring, PDFs, slides, and academic formatting.'}
             </p>
           </div>
         </div>
         {!currentMeta && (
           <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--hub-accent-soft)] text-[var(--hub-accent)] text-[0.75rem] font-semibold">
             <FileText className="w-3.5 h-3.5" />
-            <span>100% Browser-Based</span>
+            <span>9 Student Tools</span>
           </span>
         )}
       </div>
@@ -183,6 +208,14 @@ export function ToolsView() {
         </div>
       ) : (
         <section className="hub-card rounded-[26px] p-4 sm:p-6">
+          {currentMeta.id === 'decision-triage' && (
+            <DecisionTriageTool
+              authUser={authUser}
+              onSignIn={onSignIn}
+              courses={courses}
+              onToast={onToast}
+            />
+          )}
           {currentMeta.id === 'image-to-pdf' && <ImageToPdfTool />}
           {currentMeta.id === 'pdf-organizer' && <PdfOrganizerTool />}
           {currentMeta.id === 'toc-index' && <TocMakerTool />}

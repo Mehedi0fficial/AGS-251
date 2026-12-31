@@ -1,24 +1,33 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 interface DiuCrestProps {
   logoUrl?: string;
   size?: number;
   className?: string;
+  alt?: string;
 }
 
 /**
- * Isometric geometric stacked-book / leaf brand mark matching the
- * Agricultural Science 251 — Academic Materials identity.
+ * Isometric geometric stacked-book / leaf brand mark or admin-uploaded custom logo.
  * Adapts automatically between Light and Dark mode.
  */
-export function DiuCrest({ logoUrl, size = 56, className = '' }: DiuCrestProps) {
+export function DiuCrest({
+  logoUrl,
+  size = 56,
+  className = '',
+  alt = 'Course Hub logo',
+}: DiuCrestProps) {
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [logoUrl]);
 
   if (logoUrl && logoUrl.trim() && !failed) {
     return (
       <img
         src={logoUrl}
-        alt="Agricultural Science 251 logo"
+        alt={alt}
         referrerPolicy="no-referrer"
         onError={() => setFailed(true)}
         style={{ width: size, height: size }}
@@ -35,7 +44,7 @@ export function DiuCrest({ logoUrl, size = 56, className = '' }: DiuCrestProps) 
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       role="img"
-      aria-label="Agricultural Science 251 emblem"
+      aria-label={alt}
       className={className}
     >
       {/* Emerald green front isometric cover with angled white cutout slot */}
@@ -79,18 +88,34 @@ export function DiuCrest({ logoUrl, size = 56, className = '' }: DiuCrestProps) 
 
 interface BrandLockupProps {
   logoUrl?: string;
+  brandLine1?: string;
+  brandLine2?: string;
+  brandSubtitle?: string;
   variant?: 'full' | 'sidebar' | 'mobile';
   className?: string;
 }
 
 /**
- * Full horizontal heading lockup:
- * [Book Emblem] AGRICULTURAL / SCIENCE 251 / Academic Materials
+ * Full horizontal heading lockup reflecting Admin-configured Website Name & Logo.
  * Uses real responsive box sizing (no CSS transform scale) so flex layouts never clip.
  */
-export function BrandLockup({ logoUrl, variant = 'full', className = '' }: BrandLockupProps) {
+export function BrandLockup({
+  logoUrl,
+  brandLine1 = 'Agricultural',
+  brandLine2 = 'Science 251',
+  brandSubtitle = 'Academic Materials',
+  variant = 'full',
+  className = '',
+}: BrandLockupProps) {
   const displayFont = '"Chakra Petch", "Barlow Condensed", "Tw Cen MT", "Arial Narrow", sans-serif';
   const scriptFont = '"Lora", Georgia, "Times New Roman", serif';
+
+  const line1 = brandLine1.trim() || 'Agricultural';
+  const line2 = brandLine2.trim();
+  const sub = brandSubtitle.trim();
+
+  // Highlight a trailing numeric/batch code token in emerald green (e.g. "Science 251")
+  const trailingNumberMatch = line2.match(/^(.*\s+)(\d+[A-Za-z]?)$/);
 
   const iconSize = variant === 'mobile' ? 28 : variant === 'sidebar' ? 38 : 66;
   const gapClass = variant === 'mobile' ? 'gap-1.5' : variant === 'sidebar' ? 'gap-2.5' : 'gap-3.5';
@@ -109,27 +134,46 @@ export function BrandLockup({ logoUrl, variant = 'full', className = '' }: Brand
 
   return (
     <div className={`inline-flex items-center ${gapClass} min-w-0 ${className}`}>
-      <DiuCrest logoUrl={logoUrl} size={iconSize} className="shrink-0" />
-      <div className="flex flex-col items-start leading-none min-w-0 text-left">
+      <DiuCrest
+        logoUrl={logoUrl}
+        size={iconSize}
+        alt={`${line1}${line2 ? ` ${line2}` : ''} logo`}
+        className="shrink-0"
+      />
+      <div className="flex flex-col items-start leading-none min-w-0 text-left max-w-[160px] sm:max-w-[200px]">
         <span
           style={{ fontFamily: displayFont }}
-          className={`font-bold uppercase tracking-[0.02em] text-[#063055] dark:text-[#e6f0fa] whitespace-nowrap ${headingClass}`}
+          className={`font-bold uppercase tracking-[0.02em] text-[#063055] dark:text-[#e6f0fa] truncate max-w-full ${headingClass}`}
         >
-          Agricultural
+          {line1}
         </span>
-        <span
-          style={{ fontFamily: displayFont }}
-          className={`font-bold uppercase tracking-[0.02em] whitespace-nowrap flex items-baseline gap-1 ${headingClass}`}
-        >
-          <span className="text-[#063055] dark:text-[#e6f0fa]">Science</span>
-          <span className="text-[#079447] dark:text-[#22c55e] font-bold">251</span>
-        </span>
-        <span
-          style={{ fontFamily: scriptFont }}
-          className={`italic text-[#88919a] dark:text-[#b4c1ce] whitespace-nowrap ${subtitleClass}`}
-        >
-          Academic Materials
-        </span>
+        {line2 && (
+          <span
+            style={{ fontFamily: displayFont }}
+            className={`font-bold uppercase tracking-[0.02em] truncate max-w-full flex items-baseline gap-1 ${headingClass}`}
+          >
+            {trailingNumberMatch ? (
+              <>
+                <span className="text-[#063055] dark:text-[#e6f0fa] truncate">
+                  {trailingNumberMatch[1].trim()}
+                </span>
+                <span className="text-[#079447] dark:text-[#22c55e] font-bold shrink-0">
+                  {trailingNumberMatch[2]}
+                </span>
+              </>
+            ) : (
+              <span className="text-[#063055] dark:text-[#e6f0fa] truncate">{line2}</span>
+            )}
+          </span>
+        )}
+        {sub && (
+          <span
+            style={{ fontFamily: scriptFont }}
+            className={`italic text-[#88919a] dark:text-[#b4c1ce] truncate max-w-full ${subtitleClass}`}
+          >
+            {sub}
+          </span>
+        )}
       </div>
     </div>
   );

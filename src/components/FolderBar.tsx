@@ -3,14 +3,19 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
+  Eye,
+  EyeOff,
   Folder,
   FolderOpen,
   FolderPlus,
+  Lock,
+  LockOpen,
   Settings2,
   Trash2,
   X,
 } from 'lucide-react';
 import type { CustomTabDef, PastelTone } from '../types';
+import { generateFolderSalt, hashFolderPassword } from '../utils/hubLogic';
 
 const TONE_CYCLE: PastelTone[] = ['blue', 'green', 'amber', 'purple', 'red'];
 
@@ -86,9 +91,15 @@ interface FolderBarProps {
   onSelectFolder: (folderId: string) => void;
   onUpdateFolders: (next: CustomTabDef[]) => void;
   onFolderDeleted?: (folderLabel: string) => void;
+  onFolderCreated?: (folder: CustomTabDef) => void;
+  onRequestDeleteProtectedFolder?: (folder: CustomTabDef) => void;
   onToast?: (msg: string) => void;
   label?: string;
   className?: string;
+  enablePasswordProtection?: boolean;
+  unlockedFolderIds?: Set<string>;
+  currentUserUid?: string;
+  isAdmin?: boolean;
 }
 
 export const FolderBar: React.FC<FolderBarProps> = ({
@@ -98,43 +109,111 @@ export const FolderBar: React.FC<FolderBarProps> = ({
   onSelectFolder,
   onUpdateFolders,
   onFolderDeleted,
+  onFolderCreated,
+  onRequestDeleteProtectedFolder,
   onToast,
   label = 'Folders',
   className = '',
+  enablePasswordProtection = false,
+  unlockedFolderIds,
+  currentUserUid,
+  isAdmin = false,
 }) => {
   const [adding, setAdding] = useState(false);
   const [managing, setManaging] = useState(false);
   const [draftName, setDraftName] = useState('');
   const [draftTone, setDraftTone] = useState<PastelTone>('amber');
+  const [protectEnabled, setProtectEnabled] = useState(false);
+  const [draftPassword, setDraftPassword] = useState('');
+  const [draftConfirmPassword, setDraftConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [createError, setCreateError] = useState('');
+  const [creating, setCreating] = useState(false);
 
   const { counts, unfiledCount } = computeFolderCounts(items, folders);
 
-  const handleCreate = (e?: React.FormEvent) => {
+  const resetCreateModal = () => {
+    setAdding(false);
+    setDraftName('');
+    setProtectEnabled(false);
+    setDraftPassword('');
+    setDraftConfirmPassword('');
+    setShowPassword(false);
+    setCreateError('');
+    setCreating(false);
+  };
+
+  const handleCreate = async (e?: React.FormEvent) => {
     e?.preventDefault();
+    setCreateError('');
     const clean = draftName.trim().slice(0, 40);
-    if (!clean) return;
+    if (!clean) {
+      setCreateError('Please enter a folder name.');
+      return;
+    }
     const dup = folders.find((f) => f.label.trim().toLowerCase() === clean.toLowerCase());
     if (dup) {
+      if (enablePasswordProtection && protectEnabled) {
+        setCreateError(`A folder named "${dup.label}" already exists.`);
+        return;
+      }
       onSelectFolder(dup.id);
-      setAdding(false);
-      setDraftName('');
+      resetCreateModal();
       onToast?.(`Opened existing folder "${dup.label}".`);
       return;
     }
-    const created: CustomTabDef = {
-      id: createFolderId(clean),
-      label: clean,
-      tone: draftTone,
-    };
-    onUpdateFolders([...folders, created]);
-    onSelectFolder(created.id);
-    setDraftName('');
-    setDraftTone(TONE_CYCLE[(folders.length + 1) % TONE_CYCLE.length]);
-    setAdding(false);
-    onToast?.(`Created folder "${clean}".`);
+
+    if (enablePasswordProtection && protectEnabled) {
+      if (!/^\d{4,8}$/.test(draftPassword)) {
+        setCreateError('PIN must be 4 to 8 digits (numbers only).');
+        return;
+      }
+      if (draftPassword !== draftConfirmPassword) {
+        setCreateError('PINs do not match.');
+        return;
+      }
+    }
+
+    setCreating(true);
+    try {
+      let created: CustomTabDef = {
+        id: createFolderId(clean),
+        label: clean,
+        tone: draftTone,
+      };
+      if (enablePasswordProtection && protectEnabled) {
+        const salt = generateFolderSalt();
+        const hash = await hashFolderPassword(draftPassword, salt);
+        created = {
+          ...created,
+          isProtected: true,
+          passwordSalt: salt,
+          passwordHash: hash,
+          ...(currentUserUid ? { createdByUid: currentUserUid } : {}),
+        };
+      }
+      onUpdateFolders([...folders, created]);
+      onFolderCreated?.(created);
+      onSelectFolder(created.isProtected ? 'all' : created.id);
+      setDraftTone(TONE_CYCLE[(folders.length + 1) % TONE_CYCLE.length]);
+      resetCreateModal();
+      onToast?.(
+        created.isProtected
+          ? `Created locked PIN folder "${clean}". Click it and enter your PIN to open.`
+          : `Created folder "${clean}".`
+      );
+    } catch {
+      setCreateError('Could not create folder. Please try again.');
+      setCreating(false);
+    }
   };
 
   const handleDelete = (folder: CustomTabDef) => {
+    const isLocked = Boolean(folder.isProtected && !unlockedFolderIds?.has(folder.id));
+    if (isLocked && !isAdmin && onRequestDeleteProtectedFolder) {
+      onRequestDeleteProtectedFolder(folder);
+      return;
+    }
     const next = folders.filter((f) => f.id !== folder.id);
     onUpdateFolders(next);
     if (activeFolderId === folder.id) onSelectFolder('all');
@@ -180,13 +259,20 @@ export const FolderBar: React.FC<FolderBarProps> = ({
         const count = counts[folder.id] || 0;
         const tone = folder.tone || TONE_CYCLE[idx % TONE_CYCLE.length];
 
+        const isProtected = Boolean(folder.isProtected);
+        const isUnlocked = Boolean(isProtected && unlockedFolderIds?.has(folder.id));
+
         if (managing) {
           return (
             <div
               key={folder.id}
               className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[9px] border border-[var(--hub-border)] bg-[var(--hub-surface-strong)] text-[0.75rem]"
             >
-              <Folder className={`w-3.5 h-3.5 shrink-0 ${FOLDER_TONE_ICON[tone]}`} />
+              {isProtected ? (
+                <Lock className="w-3.5 h-3.5 shrink-0 text-amber-500" />
+              ) : (
+                <Folder className={`w-3.5 h-3.5 shrink-0 ${FOLDER_TONE_ICON[tone]}`} />
+              )}
               <span className="font-semibold text-[var(--hub-text)] max-w-[130px] truncate">
                 {folder.label}
               </span>
@@ -225,13 +311,26 @@ export const FolderBar: React.FC<FolderBarProps> = ({
             key={folder.id}
             type="button"
             onClick={() => onSelectFolder(folder.id)}
+            title={
+              isProtected
+                ? isUnlocked
+                  ? `${folder.label} (Unlocked PIN folder)`
+                  : `${folder.label} (PIN required)`
+                : folder.label
+            }
             className={`cursor-pointer inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[9px] text-[0.75rem] font-semibold border transition-colors whitespace-nowrap ${
               isActive
                 ? 'bg-[var(--hub-accent)] border-[var(--hub-accent)] text-white'
                 : 'bg-[var(--hub-surface-strong)] border-[var(--hub-border)] text-[var(--hub-text)] hover:border-[var(--hub-accent)]/45 hover:bg-[var(--hub-surface-soft)]'
             }`}
           >
-            {isActive ? (
+            {isProtected ? (
+              isUnlocked ? (
+                <LockOpen className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-white' : 'text-emerald-500'}`} />
+              ) : (
+                <Lock className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-white' : 'text-amber-500'}`} />
+              )
+            ) : isActive ? (
               <FolderOpen className="w-3.5 h-3.5 shrink-0 text-white" />
             ) : (
               <Folder className={`w-3.5 h-3.5 shrink-0 ${FOLDER_TONE_ICON[tone]}`} />
@@ -262,12 +361,13 @@ export const FolderBar: React.FC<FolderBarProps> = ({
         </button>
       )}
 
-      {/* New Folder trigger / inline form */}
-      {!adding ? (
+      {/* New Folder trigger / inline form (or modal when password protection is enabled) */}
+      {!adding || enablePasswordProtection ? (
         <button
           type="button"
           onClick={() => {
             setDraftTone(TONE_CYCLE[(folders.length + 2) % TONE_CYCLE.length]);
+            setCreateError('');
             setAdding(true);
           }}
           className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1 rounded-[9px] text-[0.75rem] font-semibold border border-dashed border-[var(--hub-border)] text-[var(--hub-text-muted)] hover:text-[var(--hub-accent)] hover:border-[var(--hub-accent)]/60 transition-colors whitespace-nowrap"
@@ -276,7 +376,7 @@ export const FolderBar: React.FC<FolderBarProps> = ({
           <span>New Folder</span>
         </button>
       ) : (
-        <form onSubmit={handleCreate} className="inline-flex items-center gap-1.5">
+        <form onSubmit={(e) => void handleCreate(e)} className="inline-flex items-center gap-1.5">
           <div className="inline-flex items-center gap-1.5 rounded-[9px] border border-[var(--hub-accent)] bg-[var(--hub-surface-strong)] px-2 py-0.5">
             <button
               type="button"
@@ -299,7 +399,7 @@ export const FolderBar: React.FC<FolderBarProps> = ({
           </div>
           <button
             type="submit"
-            disabled={!draftName.trim()}
+            disabled={!draftName.trim() || creating}
             title="Create folder"
             className="cursor-pointer inline-flex items-center justify-center w-6 h-6 rounded-[8px] bg-[var(--hub-accent)] text-white disabled:opacity-40"
           >
@@ -307,16 +407,199 @@ export const FolderBar: React.FC<FolderBarProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => {
-              setAdding(false);
-              setDraftName('');
-            }}
+            onClick={resetCreateModal}
             title="Cancel"
             className="cursor-pointer inline-flex items-center justify-center w-6 h-6 rounded-[8px] border border-[var(--hub-border)] text-[var(--hub-text-muted)] hover:text-[var(--hub-text)]"
           >
             <X className="w-3.5 h-3.5" />
           </button>
         </form>
+      )}
+
+      {/* Create Folder Modal (with optional password protection) */}
+      {enablePasswordProtection && adding && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs"
+          onClick={() => {
+            if (!creating) resetCreateModal();
+          }}
+        >
+          <form
+            onSubmit={(e) => void handleCreate(e)}
+            onClick={(e) => e.stopPropagation()}
+            className="glass-popover w-full max-w-[440px] rounded-[18px] p-5 border border-[var(--hub-border)] shadow-2xl space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="w-9 h-9 rounded-[12px] bg-[var(--hub-accent-soft)] text-[var(--hub-accent)] inline-flex items-center justify-center shrink-0">
+                  <FolderPlus className="w-4.5 h-4.5" />
+                </span>
+                <div>
+                  <h3 className="text-[1rem] font-extrabold text-[var(--hub-text)] leading-tight">
+                    Create Event Photo Folder
+                  </h3>
+                  <p className="text-[0.75rem] text-[var(--hub-text-muted)]">
+                    Create a normal folder or lock it immediately with a PIN.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={creating}
+                onClick={resetCreateModal}
+                aria-label="Close create folder modal"
+                className="cursor-pointer w-8 h-8 rounded-[9px] inline-flex items-center justify-center bg-[var(--hub-surface-soft)] text-[var(--hub-text-muted)] hover:text-[var(--hub-text)]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <label className="block space-y-1">
+              <span className="text-[0.7813rem] font-semibold text-[var(--hub-text)]">
+                Folder Name
+              </span>
+              <input
+                type="text"
+                autoFocus
+                maxLength={40}
+                value={draftName}
+                onChange={(e) => setDraftName(e.target.value)}
+                placeholder="e.g. Tour Highlights, Private Album"
+                className="w-full h-10 px-3 rounded-[10px] bg-[var(--hub-surface-soft)] border border-[var(--hub-border)] text-[0.8438rem] text-[var(--hub-text)] outline-none focus:border-[var(--hub-accent)]"
+              />
+            </label>
+
+            <div className="space-y-1.5">
+              <span className="text-[0.7813rem] font-semibold text-[var(--hub-text)] block">
+                Folder Color
+              </span>
+              <div className="flex items-center gap-2">
+                {TONE_CYCLE.map((t) => {
+                  const selected = draftTone === t;
+                  return (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => setDraftTone(t)}
+                      aria-label={`Set folder color ${t}`}
+                      className={`cursor-pointer w-7 h-7 rounded-full inline-flex items-center justify-center border-2 transition-transform ${
+                        selected ? 'border-[var(--hub-text)] scale-110' : 'border-transparent'
+                      }`}
+                    >
+                      <span className={`w-4.5 h-4.5 rounded-full ${FOLDER_TONE_DOT[t]}`} />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="rounded-[12px] p-3.5 bg-[var(--hub-surface-soft)] border border-[var(--hub-border)] space-y-3">
+              <label className="flex items-center justify-between gap-3 cursor-pointer select-none">
+                <span className="flex items-center gap-2 min-w-0">
+                  <Lock className={`w-4 h-4 shrink-0 ${protectEnabled ? 'text-amber-500' : 'text-[var(--hub-text-muted)]'}`} />
+                  <span className="min-w-0">
+                    <span className="block text-[0.8438rem] font-bold text-[var(--hub-text)]">
+                      Add PIN protection
+                    </span>
+                    <span className="block text-[0.7188rem] text-[var(--hub-text-muted)]">
+                      Starts locked immediately — no need to lock again after creating.
+                    </span>
+                  </span>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={protectEnabled}
+                  onChange={(e) => {
+                    setProtectEnabled(e.target.checked);
+                    setCreateError('');
+                    if (!e.target.checked) {
+                      setDraftPassword('');
+                      setDraftConfirmPassword('');
+                    }
+                  }}
+                  className="w-4.5 h-4.5 accent-[var(--hub-accent)] cursor-pointer shrink-0"
+                />
+              </label>
+
+              {protectEnabled && (
+                <div className="space-y-2.5 pt-2 border-t border-[var(--hub-border-subtle)]">
+                  <label className="block space-y-1">
+                    <span className="text-[0.75rem] font-semibold text-[var(--hub-text)]">
+                      Folder PIN (4–8 digits)
+                    </span>
+                    <div className="relative">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        maxLength={8}
+                        value={draftPassword}
+                        onChange={(e) => setDraftPassword(e.target.value.replace(/\D/g, '').slice(0, 8))}
+                        placeholder="Enter 4–8 digit PIN"
+                        autoComplete="new-password"
+                        className="w-full h-9 pl-3 pr-9 rounded-[10px] bg-[var(--hub-surface-strong)] border border-[var(--hub-border)] text-[0.875rem] tabular-nums tracking-[0.18em] text-[var(--hub-text)] outline-none focus:border-[var(--hub-accent)]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((v) => !v)}
+                        aria-label={showPassword ? 'Hide PIN' : 'Show PIN'}
+                        className="cursor-pointer w-8 h-9 absolute right-0 top-0 inline-flex items-center justify-center text-[var(--hub-text-muted)] hover:text-[var(--hub-text)]"
+                      >
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </label>
+
+                  <label className="block space-y-1">
+                    <span className="text-[0.75rem] font-semibold text-[var(--hub-text)]">
+                      Confirm PIN
+                    </span>
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      maxLength={8}
+                      value={draftConfirmPassword}
+                      onChange={(e) => setDraftConfirmPassword(e.target.value.replace(/\D/g, '').slice(0, 8))}
+                      placeholder="Re-enter PIN"
+                      autoComplete="new-password"
+                      className="w-full h-9 px-3 rounded-[10px] bg-[var(--hub-surface-strong)] border border-[var(--hub-border)] text-[0.875rem] tabular-nums tracking-[0.18em] text-[var(--hub-text)] outline-none focus:border-[var(--hub-accent)]"
+                    />
+                  </label>
+
+                  <p className="text-[0.6875rem] text-[var(--hub-text-muted)] leading-relaxed">
+                    Stored as a salted SHA-256 hash. This folder will be locked right away, and you can still create normal folders next to it anytime. Direct Drive links stay accessible to anyone with the exact link.
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {createError && (
+              <p className="text-[0.7813rem] font-medium text-[var(--hub-red)] bg-[var(--hub-red-soft)] px-3 py-2 rounded-[10px]">
+                {createError}
+              </p>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={creating}
+                onClick={resetCreateModal}
+                className="cursor-pointer px-4 py-2 rounded-[10px] text-[0.8125rem] font-semibold border border-[var(--hub-border)] bg-[var(--hub-surface-soft)] text-[var(--hub-text)] hover:bg-[var(--hub-hover-tint)]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={creating || !draftName.trim()}
+                className="cursor-pointer inline-flex items-center gap-1.5 px-4 py-2 rounded-[10px] text-[0.8125rem] font-semibold bg-[var(--hub-accent)] text-white hover:bg-[var(--hub-accent-hover)] disabled:opacity-50"
+              >
+                {protectEnabled ? <Lock className="w-3.5 h-3.5" /> : <FolderPlus className="w-3.5 h-3.5" />}
+                <span>{creating ? 'Creating…' : protectEnabled ? 'Create Locked Folder' : 'Create Folder'}</span>
+              </button>
+            </div>
+          </form>
+        </div>
       )}
 
       {/* Manage toggle */}

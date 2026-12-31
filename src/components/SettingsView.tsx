@@ -9,6 +9,7 @@ import {
   Download,
   HardDrive,
   History,
+  Image as ImageIcon,
   Layers,
   LayoutGrid,
   LogOut,
@@ -36,6 +37,7 @@ import type {
 import {
   ACCENT_SWATCHES,
   DEFAULT_UI_SETTINGS,
+  FONT_SIZE_PRESETS,
   FONT_STACKS,
   UI_SCALE_MAX,
   UI_SCALE_MIN,
@@ -77,6 +79,7 @@ interface SettingsViewProps {
   effectiveThemeMode?: 'light' | 'dark';
   storageAccountCount?: number;
   pushEnabled?: boolean;
+  textScale?: number;
 }
 
 export function SettingsView({
@@ -108,11 +111,18 @@ export function SettingsView({
   effectiveThemeMode,
   storageAccountCount = 0,
   pushEnabled = false,
+  textScale: textScaleProp,
 }: SettingsViewProps) {
   const isDarkEffective = (effectiveThemeMode ?? (themeMode === 'dark' ? 'dark' : 'light')) === 'dark';
   const { settings } = state;
   const uiStyle = resolveUiStyle(settings.uiStyle);
   const uiScale = resolveUiScale(settings.uiScale);
+  const activeTextScale =
+    typeof textScaleProp === 'number' && Number.isFinite(textScaleProp)
+      ? Math.max(80, Math.min(140, Math.round(textScaleProp)))
+      : typeof settings.textScale === 'number' && Number.isFinite(settings.textScale)
+        ? Math.max(80, Math.min(140, Math.round(settings.textScale)))
+        : 100;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [seeding, setSeeding] = useState(false);
@@ -261,6 +271,32 @@ export function SettingsView({
       {/* Grouped Customize & Shortcuts (matches clean mobile-first list aesthetic) */}
       <section className="max-w-2xl w-full space-y-3">
         <div className="rounded-[22px] bg-[var(--hub-surface-strong)] border border-[var(--hub-border)] overflow-hidden divide-y divide-[var(--hub-border-subtle)]">
+          {isRealAdmin && (
+            <button
+              type="button"
+              onClick={() => {
+                const el = document.getElementById('branding-studio');
+                if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }}
+              className="cursor-pointer w-full flex items-center gap-3.5 px-4 py-3.5 text-left hover:bg-[var(--hub-hover-tint)] transition-colors"
+            >
+              <span className="w-8 h-8 rounded-xl bg-[#eef2ff] dark:bg-[#19203f] text-[#4f46e5] dark:text-[#a5b4fc] flex items-center justify-center shrink-0">
+                <ImageIcon className="w-4 h-4" />
+              </span>
+              <span className="flex-1 min-w-0">
+                <span className="block text-[0.9375rem] font-medium text-[var(--hub-text)] truncate">
+                  Website Name, Logo &amp; Group Chat Profile
+                </span>
+                <span className="block text-[0.75rem] text-[var(--hub-text-muted)] truncate">
+                  Rename site, upload custom logo, edit chat name &amp; photo
+                </span>
+              </span>
+              <span className="text-[0.8125rem] font-medium text-[var(--hub-accent)] shrink-0">
+                Edit
+              </span>
+              <ChevronRight className="w-4 h-4 text-[var(--hub-text-muted)] shrink-0" />
+            </button>
+          )}
           {onOpenNotifications && (
             <button
               type="button"
@@ -495,60 +531,149 @@ export function SettingsView({
           </p>
         </div>
 
-        <div>
-          <div className="flex items-center justify-between gap-2 mb-2">
-            <label
-              htmlFor="ui-scale-slider"
-              className="text-[0.8125rem] font-semibold text-[var(--hub-text)]"
-            >
-              UI Scale
-            </label>
-            <div className="flex items-center gap-2">
-              {uiScale !== 90 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onUpdateSettings({ uiScale: 90 });
-                    onToast('UI scale reset to 90% default.');
-                  }}
-                  className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[0.7188rem] font-semibold text-[var(--hub-text-muted)] hover:text-[var(--hub-text)] bg-[var(--hub-surface-soft)] border border-[var(--hub-border)] transition-colors"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                  <span>Reset 90%</span>
-                </button>
-              )}
-              <span className="px-2.5 py-1 rounded-full bg-[var(--hub-accent-soft)] text-[var(--hub-accent)] text-[0.75rem] font-bold tabular-nums">
-                {uiScale}%
-              </span>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {/* UI Scale Slider */}
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <label
+                htmlFor="ui-scale-slider"
+                className="text-[0.8125rem] font-semibold text-[var(--hub-text)]"
+              >
+                UI Size
+              </label>
+              <div className="flex items-center gap-2">
+                {uiScale !== 90 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUpdateSettings({ uiScale: 90 });
+                      onToast('UI size reset to 90% default.');
+                    }}
+                    className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[0.7188rem] font-semibold text-[var(--hub-text-muted)] hover:text-[var(--hub-text)] bg-[var(--hub-surface-soft)] border border-[var(--hub-border)] transition-colors"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Reset 90%</span>
+                  </button>
+                )}
+                <span className="px-2.5 py-1 rounded-full bg-[var(--hub-accent-soft)] text-[var(--hub-accent)] text-[0.75rem] font-bold tabular-nums">
+                  {uiScale}%
+                </span>
+              </div>
+            </div>
+            <div className="p-3.5 rounded-2xl bg-[var(--hub-surface-soft)] border border-[var(--hub-border)] space-y-2.5">
+              <div>
+                <input
+                  id="ui-scale-slider"
+                  type="range"
+                  min={UI_SCALE_MIN}
+                  max={UI_SCALE_MAX}
+                  step={5}
+                  value={uiScale}
+                  aria-label="UI Scale"
+                  onChange={(e) => onUpdateSettings({ uiScale: Number(e.target.value) })}
+                  className="w-full h-2 rounded-full cursor-pointer accent-[var(--hub-accent)]"
+                />
+                <div className="relative flex items-center justify-between text-[0.7188rem] font-medium text-[var(--hub-text-muted)] tabular-nums mt-1.5">
+                  <span>{UI_SCALE_MIN}%</span>
+                  <span
+                    className="absolute -translate-x-1/2"
+                    style={{ left: `${((100 - UI_SCALE_MIN) / (UI_SCALE_MAX - UI_SCALE_MIN)) * 100}%` }}
+                  >
+                    100%
+                  </span>
+                  <span>{UI_SCALE_MAX}%</span>
+                </div>
+              </div>
+              <p className="text-[0.75rem] text-[var(--hub-text-muted)]">
+                {isRealAdmin
+                  ? 'Scales cards, spacing, and controls together. Saves globally for all users.'
+                  : 'Scales cards, spacing, and controls together. Saved in this browser only.'}
+              </p>
             </div>
           </div>
-          <div className="p-3.5 rounded-2xl bg-[var(--hub-surface-soft)] border border-[var(--hub-border)]">
-            <input
-              id="ui-scale-slider"
-              type="range"
-              min={UI_SCALE_MIN}
-              max={UI_SCALE_MAX}
-              step={5}
-              value={uiScale}
-              aria-label="UI Scale"
-              onChange={(e) => onUpdateSettings({ uiScale: Number(e.target.value) })}
-              className="w-full h-2 rounded-full cursor-pointer accent-[var(--hub-accent)]"
-            />
-            <div className="relative flex items-center justify-between text-[0.7188rem] font-medium text-[var(--hub-text-muted)] tabular-nums mt-1.5">
-              <span>{UI_SCALE_MIN}%</span>
-              <span
-                className="absolute -translate-x-1/2"
-                style={{ left: `${((100 - UI_SCALE_MIN) / (UI_SCALE_MAX - UI_SCALE_MIN)) * 100}%` }}
+
+          {/* Text Size Slider & Presets */}
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <label
+                htmlFor="text-scale-slider"
+                className="text-[0.8125rem] font-semibold text-[var(--hub-text)]"
               >
-                100%
-              </span>
-              <span>{UI_SCALE_MAX}%</span>
+                Text Size
+              </label>
+              <div className="flex items-center gap-2">
+                {activeTextScale !== 100 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUpdateSettings({ textScale: 100 });
+                      onToast('Text size reset to 100% default.');
+                    }}
+                    className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[0.7188rem] font-semibold text-[var(--hub-text-muted)] hover:text-[var(--hub-text)] bg-[var(--hub-surface-soft)] border border-[var(--hub-border)] transition-colors"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Reset 100%</span>
+                  </button>
+                )}
+                <span className="px-2.5 py-1 rounded-full bg-[var(--hub-accent-soft)] text-[var(--hub-accent)] text-[0.75rem] font-bold tabular-nums">
+                  {activeTextScale}%
+                </span>
+              </div>
             </div>
-            <p className="text-[0.75rem] text-[var(--hub-text-muted)] mt-2">
-              {isRealAdmin
-                ? 'Scales text, cards, and spacing together. Saves globally for all users.'
-                : 'Scales text, cards, and spacing together. Saves in this browser only.'}
-            </p>
+            <div className="p-3.5 rounded-2xl bg-[var(--hub-surface-soft)] border border-[var(--hub-border)] space-y-2.5">
+              <div>
+                <input
+                  id="text-scale-slider"
+                  type="range"
+                  min={80}
+                  max={140}
+                  step={5}
+                  value={activeTextScale}
+                  aria-label="Text Size"
+                  onChange={(e) => onUpdateSettings({ textScale: Number(e.target.value) })}
+                  className="w-full h-2 rounded-full cursor-pointer accent-[var(--hub-accent)]"
+                />
+                <div className="relative flex items-center justify-between text-[0.7188rem] font-medium text-[var(--hub-text-muted)] tabular-nums mt-1.5">
+                  <span>80%</span>
+                  <span
+                    className="absolute -translate-x-1/2"
+                    style={{ left: `${((100 - 80) / (140 - 80)) * 100}%` }}
+                  >
+                    100%
+                  </span>
+                  <span>140%</span>
+                </div>
+              </div>
+              <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Text size quick presets">
+                {FONT_SIZE_PRESETS.map((preset) => {
+                  const pct = Math.round(preset.scale * 100);
+                  const isSelected = activeTextScale === pct;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      aria-pressed={isSelected}
+                      onClick={() => {
+                        onUpdateSettings({ textScale: pct });
+                        onToast(`Text size set to ${preset.label} (${pct}%).`);
+                      }}
+                      className={`cursor-pointer py-1 rounded-xl text-[0.7188rem] font-bold border transition-colors whitespace-nowrap ${
+                        isSelected
+                          ? 'bg-[var(--hub-accent-soft)] text-[var(--hub-accent)] border-[var(--hub-accent)]/40'
+                          : 'bg-[var(--hub-surface-strong)] text-[var(--hub-text)] border-[var(--hub-border)] hover:bg-[var(--hub-hover-tint)]'
+                      }`}
+                    >
+                      {preset.shortLabel} · {pct}%
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[0.75rem] text-[var(--hub-text-muted)]">
+                {isRealAdmin
+                  ? 'Adjusts readable text size across all views. Saves globally for all users.'
+                  : 'Adjusts readable text size across all views. Saved in this browser only.'}
+              </p>
+            </div>
           </div>
         </div>
 

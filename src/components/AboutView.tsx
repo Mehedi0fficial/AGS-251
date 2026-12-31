@@ -17,13 +17,19 @@ export function AboutView({ state }: { state: HubState }) {
             'linear-gradient(125deg, var(--hub-accent-soft) 0%, var(--hub-green-soft) 100%)',
         }}
       >
-        <BrandLockup logoUrl={state.settings.logoUrl} className="relative z-10" />
+        <BrandLockup
+          logoUrl={state.settings.logoUrl}
+          brandLine1={state.settings.brandLine1}
+          brandLine2={state.settings.brandLine2}
+          brandSubtitle={state.settings.brandSubtitle}
+          className="relative z-10"
+        />
         <div className="relative z-10">
           <h1 className="text-[1.25rem] font-bold text-[var(--hub-text)]">
             About {state.settings.brandLine1} {state.settings.brandLine2}
           </h1>
           <p className="mt-1.5 text-[0.9063rem] text-[var(--hub-text-muted)] leading-relaxed max-w-2xl">
-            A calm, student-friendly academic workspace built for Agricultural Science 251.
+            A calm, student-friendly academic workspace built for {`${state.settings.brandLine1} ${state.settings.brandLine2}`.trim()}.
             Organize lecture slides, timed room-change notices, field lab guides, custom pages,
             and essential portals in one fast place.
           </p>

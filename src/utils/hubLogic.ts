@@ -1,6 +1,7 @@
 import type {
   AccentColorId,
   CardRadius,
+  ChatMessage,
   Course,
   FontOptionId,
   FontSizePresetId,
@@ -1094,3 +1095,128 @@ export function getToneStyles(tone: PastelTone, themeMode: ThemeMode = 'light'):
       };
   }
 }
+
+export async function compressBrandingImageToDataUrl(
+  file: File,
+  maxDim = 256,
+  maxChars = 140_000
+): Promise<string | null> {
+  return new Promise((resolve) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          URL.revokeObjectURL(objectUrl);
+          resolve(null);
+          return;
+        }
+        const dims = [maxDim, Math.round(maxDim * 0.75), 128];
+        for (const dim of dims) {
+          const ratio = Math.min(1, dim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+          canvas.width = Math.max(1, Math.round((img.naturalWidth || 1) * ratio));
+          canvas.height = Math.max(1, Math.round((img.naturalHeight || 1) * ratio));
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+          // Try transparent WebP first (sharp + tiny + supports alpha)
+          for (const q of [0.9, 0.78, 0.65]) {
+            const webp = canvas.toDataURL('image/webp', q);
+            if (webp.startsWith('data:image/webp') && webp.length <= maxChars) {
+              URL.revokeObjectURL(objectUrl);
+              resolve(webp);
+              return;
+            }
+          }
+          // Try PNG if small
+          const png = canvas.toDataURL('image/png');
+          if (png.length <= maxChars) {
+            URL.revokeObjectURL(objectUrl);
+            resolve(png);
+            return;
+          }
+          // Fallback JPEG
+          for (const q of [0.85, 0.7, 0.55]) {
+            const jpg = canvas.toDataURL('image/jpeg', q);
+            if (jpg.length <= maxChars) {
+              URL.revokeObjectURL(objectUrl);
+              resolve(jpg);
+              return;
+            }
+          }
+        }
+        URL.revokeObjectURL(objectUrl);
+        resolve(null);
+      } catch {
+        URL.revokeObjectURL(objectUrl);
+        resolve(null);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(null);
+    };
+    img.src = objectUrl;
+  });
+}
+
+export function isChatMessagePinnedByAdmin(
+  msg: Pick<ChatMessage, 'pinned' | 'pinnedBy' | 'pinnedByRole'>
+): boolean {
+  if (!msg.pinned) return false;
+  return (
+    msg.pinnedByRole === 'admin' ||
+    (msg.pinnedBy || '').trim().toLowerCase() === 'admin'
+  );
+}
+
+export function generateFolderSalt(): string {
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export async function hashFolderPassword(password: string, salt: string): Promise<string> {
+  const input = `${salt}:${password}`;
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const encoded = new TextEncoder().encode(input);
+    const digest = await crypto.subtle.digest('SHA-256', encoded);
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  // Fallback deterministic digest if Web Crypto subtle is unavailable (non-secure contexts)
+  let h1 = 0xdeadbeef ^ input.length;
+  let h2 = 0x41c6ce57 ^ input.length;
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return `${(h2 >>> 0).toString(16).padStart(8, '0')}${(h1 >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+export async function verifyFolderPassword(
+  password: string,
+  salt: string | undefined,
+  expectedHash: string | undefined
+): Promise<boolean> {
+  if (!salt || !expectedHash) return false;
+  const computed = await hashFolderPassword(password, salt);
+  if (computed.length !== expectedHash.length) return false;
+  let diff = 0;
+  for (let i = 0; i < computed.length; i += 1) {
+    diff |= computed.charCodeAt(i) ^ expectedHash.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+

@@ -553,3 +553,20 @@ function json(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj))
     .setMimeType(ContentService.MimeType.JSON);
 }`;
+
+export function dataUrlToFile(dataUrl: string, fileName: string, mimeType?: string): File {
+  const commaIdx = dataUrl.indexOf(',');
+  const header = commaIdx >= 0 ? dataUrl.slice(0, commaIdx) : '';
+  const body = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+  const detectedMime =
+    mimeType ||
+    header.match(/^data:([^;]+)/i)?.[1] ||
+    'application/octet-stream';
+  const isBase64 = /;base64/i.test(header);
+  const raw = isBase64 ? atob(body) : decodeURIComponent(body);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i += 1) {
+    bytes[i] = raw.charCodeAt(i);
+  }
+  return new File([bytes], fileName || 'shared-file', { type: detectedMime });
+}

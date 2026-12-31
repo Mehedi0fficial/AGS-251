@@ -1,11 +1,20 @@
 import type { Course, Notice, PastelTone } from '../types';
 
-export const DEFAULT_NOTICE_CATEGORY_TABS = [
+export const DEFAULT_PRACTICAL_CATEGORY_TABS = [
   { id: 'Lab Final', label: 'Lab Final', tone: 'blue' as PastelTone },
   { id: 'Note Sub', label: 'Note Sub', tone: 'green' as PastelTone },
   { id: 'Viva', label: 'Viva', tone: 'amber' as PastelTone },
   { id: 'Note Sign', label: 'Note Sign', tone: 'purple' as PastelTone },
 ];
+
+export const DEFAULT_THEORIES_CATEGORY_TABS = [
+  { id: 'Class Test', label: 'Class Test', tone: 'blue' as PastelTone },
+  { id: 'Assignment', label: 'Assignment', tone: 'green' as PastelTone },
+  { id: 'Presentation', label: 'Presentation', tone: 'amber' as PastelTone },
+  { id: 'Midterm', label: 'Midterm', tone: 'purple' as PastelTone },
+];
+
+export const DEFAULT_NOTICE_CATEGORY_TABS = DEFAULT_PRACTICAL_CATEGORY_TABS;
 
 export const REFERENCE_COURSES: Array<{
   id: string;

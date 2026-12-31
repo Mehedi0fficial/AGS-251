@@ -83,10 +83,11 @@ service cloud.firestore {
 
     function isValidHubSettings(s) {
       return s is map
-        && s.size() <= 45
+        && s.size() <= 52
         && s.keys().hasAll(['brandLine1', 'brandLine2', 'fontFamily', 'accentColor', 'density', 'avatarInitial', 'quickTipText'])
         && s.keys().removeAll([
-          'brandLine1', 'brandLine2', 'welcomeHeadingLine1', 'welcomeHeadingLine2',
+          'brandLine1', 'brandLine2', 'brandSubtitle', 'chatName', 'chatAvatarUrl',
+          'welcomeHeadingLine1', 'welcomeHeadingLine2',
           'welcomeSubtitle', 'showWelcomeBanner', 'showQuickAccess', 'showFeaturedResources',
           'allowStudentContributions', 'allowStudentComments', 'footerText',
           'logoUrl', 'bannerImageUrl', 'fontFamily', 'accentColor', 'density',
@@ -97,16 +98,19 @@ service cloud.firestore {
           'cardRadius', 'allowStudentDirectNotices', 'allowStudentTabEditing',
           'defaultNoticeView', 'showCourseCodeOnNotices',
           'showRecentlyViewed', 'recentlyViewedTitle', 'recentlyViewedPosition',
-          'trashRetentionDays', 'storageLimitMb', 'customTabs'
+          'trashRetentionDays', 'storageLimitMb', 'homeFeatureOrder', 'homePinnedFeatures', 'customTabs'
         ]).size() == 0
         && s.brandLine1 is string && s.brandLine1.size() <= 80
         && s.brandLine2 is string && s.brandLine2.size() <= 80
+        && isOptString(s, 'brandSubtitle', 80)
+        && isOptString(s, 'chatName', 80)
+        && isOptString(s, 'chatAvatarUrl', 200000)
         && s.fontFamily is string && s.fontFamily.size() <= 40
         && s.accentColor is string && s.accentColor.size() <= 30
         && s.density is string && s.density in ['airy', 'compact']
         && s.avatarInitial is string && s.avatarInitial.size() <= 4
         && s.quickTipText is string && s.quickTipText.size() <= 500
-        && isOptString(s, 'logoUrl', 1000)
+        && isOptString(s, 'logoUrl', 200000)
         && isOptString(s, 'bannerImageUrl', 1000)
         && isOptString(s, 'welcomeHeadingLine1', 120)
         && isOptString(s, 'welcomeHeadingLine2', 120)
@@ -139,6 +143,8 @@ service cloud.firestore {
         && (!('ambientGlow' in s) || (s.ambientGlow is number && s.ambientGlow >= 0 && s.ambientGlow <= 100))
         && (!('cardRadius' in s) || s.cardRadius in ['sharp', 'rounded', 'pill'])
         && (!('defaultNoticeView' in s) || s.defaultNoticeView in ['list', 'timeline'])
+        && (!('homeFeatureOrder' in s) || (s.homeFeatureOrder is list && s.homeFeatureOrder.size() <= 30 && (s.homeFeatureOrder.size() == 0 || (s.homeFeatureOrder[0] is string && s.homeFeatureOrder[0].size() <= 60))))
+        && (!('homePinnedFeatures' in s) || (s.homePinnedFeatures is list && s.homePinnedFeatures.size() <= 30 && (s.homePinnedFeatures.size() == 0 || (s.homePinnedFeatures[0] is string && s.homePinnedFeatures[0].size() <= 60))))
         && (!('customTabs' in s) || (s.customTabs is map && s.customTabs.size() <= 40));
     }
 
@@ -228,7 +234,7 @@ service cloud.firestore {
           'id', 'semesterId', 'courseId', 'title', 'description', 'fileType', 'sizeLabel',
           'sizeBytes', 'fileHash', 'downloadCount', 'storageAccountId', 'storageAccountEmail', 'folderName',
           'url', 'downloadUrl', 'driveFileId', 'storageProvider',
-          'dataContent', 'fileName', 'mimeType', 'uploadedBy', 'uploadedAt', 'featured',
+          'dataContent', 'fileName', 'mimeType', 'uploadedBy', 'uploaderUid', 'uploadedAt', 'featured',
           'frequent', 'quickShare', 'expiresAt', 'deleted', 'deletedAt', 'deletedByUid', 'deletedByName'
         ])
         && isValidId(data.id)
@@ -253,6 +259,7 @@ service cloud.firestore {
         && isOptString(data, 'fileName', 200)
         && isOptString(data, 'mimeType', 120)
         && data.uploadedBy is string && data.uploadedBy.size() >= 1 && data.uploadedBy.size() <= 100
+        && isOptString(data, 'uploaderUid', 128)
         && data.uploadedAt is string && data.uploadedAt.size() >= 1 && data.uploadedAt.size() <= 64
         && isOptBool(data, 'featured')
         && isOptBool(data, 'frequent')
@@ -420,11 +427,49 @@ service cloud.firestore {
         && isOptString(data, 'deletedByName', 80);
     }
 
+    function isValidChatAttachment(att) {
+      return att is map
+        && att.size() <= 12
+        && att.keys().hasAll(['title', 'fileType', 'sizeLabel', 'url'])
+        && att.keys().hasOnly([
+          'title', 'fileType', 'sizeLabel', 'url',
+          'downloadUrl', 'driveFileId', 'storageAccountEmail', 'fileName', 'folderName',
+          'dataContent', 'mimeType', 'storageProvider'
+        ])
+        && att.title is string && att.title.size() >= 1 && att.title.size() <= 200
+        && isFileType(att.fileType)
+        && att.sizeLabel is string && att.sizeLabel.size() >= 1 && att.sizeLabel.size() <= 40
+        && att.url is string && att.url.size() <= 1000
+        && isOptString(att, 'downloadUrl', 1000)
+        && isOptString(att, 'driveFileId', 160)
+        && isOptString(att, 'storageAccountEmail', 160)
+        && isOptString(att, 'fileName', 200)
+        && isOptString(att, 'folderName', 120)
+        && isOptString(att, 'dataContent', 650000)
+        && isOptString(att, 'mimeType', 120)
+        && (!('storageProvider' in att) || isStorageProvider(att.storageProvider));
+    }
+
+    function isValidChatPoll(p) {
+      return p is map
+        && p.size() <= 4
+        && p.keys().hasAll(['question', 'options', 'allowMultiple', 'votes'])
+        && p.keys().hasOnly(['question', 'options', 'allowMultiple', 'votes'])
+        && p.question is string && p.question.size() >= 1 && p.question.size() <= 240
+        && p.options is list && p.options.size() >= 2 && p.options.size() <= 6
+        && p.options[0] is string && p.options[1] is string
+        && p.allowMultiple is bool
+        && p.votes is map && p.votes.size() <= 6;
+    }
+
     function isValidChatMessage(data, docId) {
-      return data.keys().hasAll(['id', 'text', 'senderUid', 'senderName', 'senderRole', 'createdAt'])
+      return data.size() <= 19
+        && data.keys().hasAll(['id', 'text', 'senderUid', 'senderName', 'senderRole', 'createdAt'])
         && data.keys().hasOnly([
           'id', 'text', 'senderUid', 'senderName', 'senderEmail', 'senderRole',
-          'replyToId', 'replyToText', 'replyToSender', 'reactions', 'pinned', 'createdAt'
+          'replyToId', 'replyToText', 'replyToSender', 'reactions',
+          'pinned', 'pinnedAt', 'pinnedBy', 'pinnedByRole', 'editedAt', 'forwardedFrom',
+          'attachment', 'poll', 'createdAt'
         ])
         && isValidId(data.id)
         && data.id == docId
@@ -438,7 +483,19 @@ service cloud.firestore {
         && isOptString(data, 'replyToSender', 80)
         && (!('reactions' in data) || (data.reactions is map && data.reactions.size() <= 20))
         && isOptBool(data, 'pinned')
+        && isOptString(data, 'pinnedAt', 64)
+        && isOptString(data, 'pinnedBy', 80)
+        && (!('pinnedByRole' in data) || (data.pinnedByRole is string && data.pinnedByRole in ['admin', 'student']))
+        && isOptString(data, 'editedAt', 64)
+        && isOptString(data, 'forwardedFrom', 80)
+        && (!('attachment' in data) || isValidChatAttachment(data.attachment))
+        && (!('poll' in data) || isValidChatPoll(data.poll))
         && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64;
+    }
+
+    function isAdminPinnedChat(data) {
+      return data.get('pinned', false) == true
+        && (data.get('pinnedByRole', '') == 'admin' || data.get('pinnedBy', '') == 'Admin');
     }
 
     function isValidChatTyping(data, docId) {
@@ -543,10 +600,11 @@ service cloud.firestore {
 
     function isValidUserPrefs(data, docId) {
       return data.keys().hasAll(['uid', 'recentlyViewed', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'recentlyViewed', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'recentlyViewed', 'pinnedHomeFeatures', 'updatedAt'])
         && isValidId(data.uid)
         && data.uid == docId
         && data.recentlyViewed is list && data.recentlyViewed.size() <= 30
+        && (!('pinnedHomeFeatures' in data) || (data.pinnedHomeFeatures is list && data.pinnedHomeFeatures.size() <= 30 && (data.pinnedHomeFeatures.size() == 0 || (data.pinnedHomeFeatures[0] is string && data.pinnedHomeFeatures[0].size() <= 60))))
         && data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64;
     }
 
@@ -663,12 +721,17 @@ service cloud.firestore {
       allow delete: if isValidId(noticeId) && isAdmin();
     }
 
-    // Resources (Public read; live create/update/soft-delete and +1 downloadCount for anyone; permanent delete Admin-only)
+    // Resources (Public read; live create/update/soft-delete for uploaders & admin; +1 downloadCount)
     match /resources/{resourceId} {
       allow get: if isValidId(resourceId);
       allow list: if true;
       allow create: if isValidId(resourceId)
         && isValidResource(incoming(), resourceId)
+        && (
+          !('uploaderUid' in incoming())
+          || incoming().uploaderUid == 'guest'
+          || (isVerified() && incoming().uploaderUid == request.auth.uid)
+        )
         && (
           isAdmin()
           || (!('deleted' in incoming()) || incoming().deleted == false)
@@ -677,6 +740,10 @@ service cloud.firestore {
         && isValidResource(incoming(), resourceId)
         && incoming().id == existing().id
         && incoming().uploadedAt == existing().uploadedAt
+        && (
+          (!('uploaderUid' in existing()) && !('uploaderUid' in incoming()))
+          || ('uploaderUid' in existing() && 'uploaderUid' in incoming() && incoming().uploaderUid == existing().uploaderUid)
+        )
         && (
           (
             isAdmin()
@@ -687,6 +754,17 @@ service cloud.firestore {
               'dataContent', 'fileName', 'mimeType', 'uploadedBy', 'featured',
               'frequent', 'quickShare', 'expiresAt', 'deleted', 'deletedAt', 'deletedByUid', 'deletedByName'
             ])
+          )
+          || (
+            (!('deleted' in existing()) || existing().deleted != true)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'deleted', 'deletedAt', 'deletedByUid', 'deletedByName'
+            ])
+            && incoming().deleted == true
+            && (
+              (isVerified() && 'uploaderUid' in existing() && existing().uploaderUid == request.auth.uid && incoming().deletedByUid == request.auth.uid)
+              || (existing().quickShare == true && (!('uploaderUid' in existing()) || existing().uploaderUid == 'guest') && incoming().deletedByUid == 'guest')
+            )
           )
           || (
             (!('deleted' in existing()) || existing().deleted != true)
@@ -707,7 +785,11 @@ service cloud.firestore {
             )
           )
         );
-      allow delete: if isValidId(resourceId) && isAdmin();
+      allow delete: if isValidId(resourceId) && (
+        isAdmin()
+        || (isVerified() && 'uploaderUid' in existing() && existing().uploaderUid == request.auth.uid)
+        || (existing().quickShare == true && (!('uploaderUid' in existing()) || existing().uploaderUid == 'guest'))
+      );
     }
 
     // Tips & Guides (Public read; live create/update for anyone; permanent delete Admin-only)
@@ -788,14 +870,14 @@ service cloud.firestore {
       allow delete: if isValidId(reviewId) && isAdmin();
     }
 
-    // Community Hub Items (notes, suggestions, question bank, recordings, docbox, event photos, teachers)
+    // Community Hub Items (notes, suggestions, question bank, recordings, docbox, event photos [logged-in verified only], teachers)
     match /hubItems/{itemId} {
-      allow get: if isValidId(itemId);
-      allow list: if true;
+      allow get: if isValidId(itemId) && (resource.data.kind != 'photo' || isVerified());
+      allow list: if resource.data.kind != 'photo' || isVerified();
       allow create: if isValidId(itemId)
         && isValidHubItem(incoming(), itemId)
         && (
-          incoming().kind != 'teacher'
+          (incoming().uploaderUid == 'guest' && incoming().kind != 'photo' && incoming().kind != 'teacher')
           || (isVerified() && incoming().uploaderUid == request.auth.uid)
         )
         && (
@@ -804,6 +886,7 @@ service cloud.firestore {
         );
       allow update: if isValidId(itemId)
         && isValidHubItem(incoming(), itemId)
+        && (existing().kind != 'photo' || isVerified())
         && incoming().id == existing().id
         && incoming().kind == existing().kind
         && incoming().uploaderUid == existing().uploaderUid
@@ -847,11 +930,12 @@ service cloud.firestore {
         );
       allow delete: if isValidId(itemId) && (
         isAdmin()
-        || (existing().kind == 'teacher' && isVerified() && existing().uploaderUid == request.auth.uid)
+        || (isVerified() && existing().uploaderUid == request.auth.uid)
+        || (existing().kind == 'docbox' && existing().uploaderUid == 'guest')
       );
     }
 
-    // Group Chat Messages (Strictly logged-in verified users can access, send, react; only Admin can delete all/pin)
+    // Group Chat Messages (Verified users can access, send, edit own, react, vote, and pin/unpin non-admin pins; Admin-pinned messages cannot be unpinned or deleted by non-admins)
     match /chatMessages/{msgId} {
       allow get: if isValidId(msgId) && isVerified();
       allow list: if isVerified();
@@ -860,18 +944,38 @@ service cloud.firestore {
         && isVerified()
         && incoming().senderUid == request.auth.uid
         && (incoming().senderRole == 'student' || isAdmin())
-        && (!('pinned' in incoming()) || incoming().pinned == false || isAdmin());
+        && (isAdmin() || !isAdminPinnedChat(incoming()));
       allow update: if isValidId(msgId)
         && isValidChatMessage(incoming(), msgId)
+        && isVerified()
         && incoming().id == existing().id
         && incoming().senderUid == existing().senderUid
         && incoming().createdAt == existing().createdAt
         && (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'reactions']))
-          || (isVerified() && incoming().diff(existing()).affectedKeys().hasOnly(['reactions']))
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'pinnedAt', 'pinnedBy', 'pinnedByRole', 'reactions'])
+            && (
+              isAdmin()
+              || (
+                !isAdminPinnedChat(existing())
+                && incoming().get('pinnedByRole', 'student') != 'admin'
+                && incoming().get('pinnedBy', '') != 'Admin'
+              )
+            )
+          )
+          || (existing().senderUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'editedAt', 'reactions']))
+          || (incoming().diff(existing()).affectedKeys().hasOnly(['reactions']))
+          || (
+            'poll' in existing()
+            && 'poll' in incoming()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['poll'])
+            && incoming().poll.question == existing().poll.question
+            && incoming().poll.options == existing().poll.options
+            && incoming().poll.allowMultiple == existing().poll.allowMultiple
+          )
         );
       allow delete: if isValidId(msgId) && isVerified() && (
-        isAdmin() || existing().senderUid == request.auth.uid
+        isAdmin() || (existing().senderUid == request.auth.uid && !isAdminPinnedChat(existing()))
       );
     }
 

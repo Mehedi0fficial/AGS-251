@@ -7,6 +7,7 @@ import { uploadStudentFileViaBridge } from '../utils/googleDrive';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { ModalSheet } from './ModalSheet';
 import { RippleButton } from './Ripple';
+import { UploadErrorAlert } from './UploadErrorAlert';
 
 export type ContributionEntityType = 'notice' | 'resource' | 'tip' | 'link' | 'page';
 
@@ -228,7 +229,7 @@ export function ContributeModal({
     setError(
       isSignedIn
         ? `Reconnect your Google Drive access above to upload files up to ${maxDriveFileMb} MB, or paste a share link below.`
-        : 'Sign in with any Google account above to upload large files directly to Drive (or paste a Drive/OneDrive link below).'
+        : 'Files over 450 KB require Google Drive upload. Please log in with Google to upload large files, or paste a Drive/OneDrive link below.'
     );
   };
 
@@ -551,7 +552,11 @@ export function ContributeModal({
           />
         </label>
 
-        {error && <p className="text-[0.8125rem] text-[var(--hub-red)] font-medium">{error}</p>}
+        <UploadErrorAlert
+          message={error}
+          showSignIn={!isSignedIn && /log in|sign in|450 KB|Drive/i.test(error)}
+          onSignIn={onSignIn}
+        />
       </div>
     </ModalSheet>
   );

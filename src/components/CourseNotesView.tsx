@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  ContributorProfileTarget,
   Course,
   CustomTabDef,
   HubItem,
@@ -44,6 +45,7 @@ import type { FilePreviewTarget } from './FilePreviewModal';
 import { RippleButton } from './Ripple';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { TabManagerBar } from './TabManagerBar';
+import { UploadErrorAlert } from './UploadErrorAlert';
 import {
   FolderBar,
   MoveToFolderButton,
@@ -78,6 +80,7 @@ interface CourseNotesViewProps {
   folders?: CustomTabDef[];
   onUpdateFolders?: (next: CustomTabDef[]) => void;
   onUpdateItem?: (item: HubItem) => Promise<void> | void;
+  onOpenUserProfile?: (target: ContributorProfileTarget) => void;
   onToast: (msg: string) => void;
 }
 
@@ -110,6 +113,7 @@ export function CourseNotesView({
   folders = [],
   onUpdateFolders,
   onUpdateItem,
+  onOpenUserProfile,
   onToast,
 }: CourseNotesViewProps) {
   const isAdmin = role === 'admin';
@@ -327,7 +331,7 @@ export function CourseNotesView({
         if (!title.trim()) setTitle(file.name.replace(/\.[^.]+$/, ''));
         onToast(`Attached ${file.name} (${formatBytes(file.size)}).`);
       } else {
-        setError('Without login, direct upload supports up to 450 KB. For larger files (150 MB+), paste a share link or sign in with Google Drive.');
+        setError('Files over 450 KB require Google Drive upload. Please log in with Google to upload large files, or paste a share link below.');
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'File upload failed.');
@@ -732,7 +736,26 @@ export function CourseNotesView({
                         <span>{it.folderName}</span>
                       </span>
                     )}
-                    <span>{it.uploaderName}</span>
+                    {onOpenUserProfile ? (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenUserProfile({
+                            uid: it.uploaderUid,
+                            name: it.uploaderName,
+                            email: it.uploaderEmail,
+                            studentId: it.studentId,
+                            role: it.uploaderName === 'Admin' ? 'admin' : 'student',
+                          });
+                        }}
+                        className="cursor-pointer font-semibold text-[var(--hub-accent)] hover:underline"
+                      >
+                        {it.uploaderName}
+                      </button>
+                    ) : (
+                      <span>{it.uploaderName}</span>
+                    )}
                     {it.studentId && <span className="opacity-80">ID: {it.studentId}</span>}
                     <span>{formatShortDate(it.createdAt)}</span>
                     {hasDownload && <span className="font-medium">{it.sizeLabel}</span>}
@@ -1018,11 +1041,11 @@ export function CourseNotesView({
                 />
               </label>
 
-              {error && (
-                <p className="text-[0.7813rem] font-medium text-[var(--hub-red)] bg-[var(--hub-red-soft)] px-3 py-2 rounded-[10px]">
-                  {error}
-                </p>
-              )}
+              <UploadErrorAlert
+                message={error}
+                showSignIn={!authUser && /log in|sign in|450 KB|Drive/i.test(error)}
+                onSignIn={onSignIn}
+              />
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--hub-border-subtle)]">

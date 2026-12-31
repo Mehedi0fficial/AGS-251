@@ -13,7 +13,7 @@
     },
     "HubMeta": {
       "title": "HubMeta",
-      "description": "Global site branding, deep Admin Studio UI defaults, Google Drive upload config, active semester ID, and seed flag.",
+      "description": "Global site branding (name, subtitle, uploaded logoUrl, group chatName & chatAvatarUrl), deep Admin Studio UI defaults, Google Drive upload config, active semester ID, and seed flag.",
       "type": "object",
       "properties": {
         "currentSemesterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -106,10 +106,12 @@
         "fileName": { "type": "string", "maxLength": 200 },
         "mimeType": { "type": "string", "maxLength": 120 },
         "uploadedBy": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "uploaderUid": { "type": "string", "maxLength": 128 },
         "uploadedAt": { "type": "string", "minLength": 1, "maxLength": 64 },
         "featured": { "type": "boolean" },
         "frequent": { "type": "boolean" },
         "quickShare": { "type": "boolean" },
+        "expiresAt": { "type": "string", "maxLength": 64 },
         "deleted": { "type": "boolean" },
         "deletedAt": { "type": "string", "maxLength": 64 },
         "deletedByUid": { "type": "string", "maxLength": 128 },
@@ -259,19 +261,30 @@
     },
     "ChatMessage": {
       "title": "ChatMessage",
-      "description": "Group chat text message with optional reply reference, emoji reactions, and admin pin status.",
+      "description": "Group chat message with optional reply reference, emoji reactions, Telegram-style pin metadata, edit timestamp, forwarding tag, Drive/inline attachment metadata (including driveFileId and storageAccountEmail), and interactive poll.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128 },
         "text": { "type": "string", "minLength": 1, "maxLength": 2000 },
-        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
-        "authorRole": { "type": "string", "enum": ["student", "admin"] },
-        "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "senderEmail": { "type": "string", "maxLength": 160 },
+        "senderRole": { "type": "string", "enum": ["student", "admin"] },
+        "replyToId": { "type": "string", "maxLength": 128 },
+        "replyToText": { "type": "string", "maxLength": 200 },
+        "replyToSender": { "type": "string", "maxLength": 80 },
         "reactions": { "type": "object" },
-        "pinned": { "type": "boolean" }
+        "pinned": { "type": "boolean" },
+        "pinnedAt": { "type": "string", "maxLength": 64 },
+        "pinnedBy": { "type": "string", "maxLength": 80 },
+        "pinnedByRole": { "type": "string", "enum": ["student", "admin"] },
+        "editedAt": { "type": "string", "maxLength": 64 },
+        "forwardedFrom": { "type": "string", "maxLength": 80 },
+        "attachment": { "type": "object" },
+        "poll": { "type": "object" },
+        "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 }
       },
-      "required": ["id", "text", "authorUid", "authorName", "authorRole", "createdAt"]
+      "required": ["id", "text", "senderUid", "senderName", "senderRole", "createdAt"]
     },
     "CalendarEvent": {
       "title": "CalendarEvent",
@@ -351,7 +364,7 @@
     },
     "/resources/{resourceId}": {
       "schema": { "$ref": "#/entities/ResourceItem" },
-      "description": "Study files (Google Drive or inline <450KB) and links. Public read, admin write, targeted downloadCount increment."
+      "description": "Study files & Quick Share items (Google Drive, inline <450KB, or links). Public read, admin write, uploader soft/hard delete for own files, targeted downloadCount increment."
     },
     "/tips/{tipId}": {
       "schema": { "$ref": "#/entities/TipGuide" },
@@ -375,11 +388,11 @@
     },
     "/hubItems/{itemId}": {
       "schema": { "$ref": "#/entities/HubItem" },
-      "description": "Publicly readable course notes, suggestions, question bank, recordings, instant document box, and event photos. Targeted downloadCount increment allowed."
+      "description": "Publicly readable course notes, suggestions, question bank, recordings, instant document box, and teachers; event photos (kind=photo) strictly restricted to verified signed-in users. Uploaders may delete their own items; targeted downloadCount increment allowed."
     },
     "/chatMessages/{messageId}": {
       "schema": { "$ref": "#/entities/ChatMessage" },
-      "description": "Text-only group chat with emoji reactions and admin pinning. Public read; verified Google users post/react; owner or Admin deletes."
+      "description": "Group chat messages with emoji reactions, polls, and pinning. Messages pinned by Admin cannot be unpinned or deleted by non-admins."
     },
     "/chatTyping/{uid}": {
       "description": "Ephemeral typing presence documents keyed by verified user UID."
@@ -404,7 +417,7 @@
       "description": "Device notification opt-in preferences. Admin list; device write."
     },
     "/userPrefs/{uid}": {
-      "description": "Per-user Recently Viewed history synced across devices for verified Google accounts."
+      "description": "Per-user Recently Viewed history and personal pinned Home features synced across devices for verified Google accounts."
     }
   }
 }

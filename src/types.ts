@@ -96,6 +96,10 @@ export interface CustomTabDef {
   id: string;
   label: string;
   tone?: PastelTone;
+  isProtected?: boolean;
+  passwordSalt?: string;
+  passwordHash?: string;
+  createdByUid?: string;
 }
 
 export interface HubComment {
@@ -191,6 +195,7 @@ export interface ResourceItem {
   fileName?: string;
   mimeType?: string;
   uploadedBy: string;
+  uploaderUid?: string;
   uploadedAt: string;
   featured?: boolean;
   frequent?: boolean;
@@ -311,6 +316,9 @@ export interface ReviewItem {
 export interface SiteSettings {
   brandLine1: string;
   brandLine2: string;
+  brandSubtitle?: string;
+  chatName?: string;
+  chatAvatarUrl?: string;
   welcomeHeadingLine1: string;
   welcomeHeadingLine2: string;
   welcomeSubtitle: string;
@@ -349,7 +357,17 @@ export interface SiteSettings {
   recentlyViewedPosition?: RecentlyViewedPosition;
   trashRetentionDays?: number;
   storageLimitMb?: number;
+  homeFeatureOrder?: string[];
+  homePinnedFeatures?: string[];
   customTabs?: Record<string, CustomTabDef[]>;
+}
+
+export interface ContributorProfileTarget {
+  uid?: string;
+  name: string;
+  email?: string;
+  role?: UserRole;
+  studentId?: string;
 }
 
 export interface HubState {
@@ -386,6 +404,28 @@ export interface RecentlyViewedItem {
   viewedAt: string;
 }
 
+export interface ChatAttachment {
+  title: string;
+  fileType: ResourceFileType;
+  sizeLabel: string;
+  url: string;
+  downloadUrl?: string;
+  driveFileId?: string;
+  storageAccountEmail?: string;
+  fileName?: string;
+  folderName?: string;
+  dataContent?: string;
+  mimeType?: string;
+  storageProvider?: StorageProvider;
+}
+
+export interface ChatPoll {
+  question: string;
+  options: string[];
+  allowMultiple: boolean;
+  votes: Record<string, string[]>;
+}
+
 export interface ChatMessage {
   id: string;
   text: string;
@@ -398,6 +438,13 @@ export interface ChatMessage {
   replyToSender?: string;
   reactions?: Record<string, string[]>;
   pinned?: boolean;
+  pinnedAt?: string;
+  pinnedBy?: string;
+  pinnedByRole?: UserRole;
+  editedAt?: string;
+  forwardedFrom?: string;
+  attachment?: ChatAttachment;
+  poll?: ChatPoll;
   createdAt: string;
 }
 

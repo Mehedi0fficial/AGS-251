@@ -159,6 +159,7 @@ function sanitizeResource(res: ResourceItem): ResourceItem {
     fileName: res.fileName ? res.fileName.slice(0, 200) : undefined,
     mimeType: res.mimeType ? res.mimeType.slice(0, 120) : undefined,
     uploadedBy: res.uploadedBy.trim().slice(0, 100) || 'Admin',
+    uploaderUid: res.uploaderUid ? res.uploaderUid.trim().slice(0, 128) : undefined,
     uploadedAt: res.uploadedAt,
     featured: res.featured,
     frequent: res.frequent !== undefined ? Boolean(res.frequent) : undefined,
@@ -281,6 +282,80 @@ function sanitizeMeta(meta: HubMetaDoc): HubMetaDoc {
   const safeDensity = s.density === 'airy' ? 'airy' : 'compact';
   const safeTheme =
     s.themeMode === 'dark' || s.themeMode === 'system' ? s.themeMode : 'light';
+  const optStr = (val: string | undefined, max: number): string | undefined => {
+    const trimmed = (val || '').slice(0, max);
+    return trimmed ? trimmed : undefined;
+  };
+  const customTabsEntries = s.customTabs
+    ? Object.entries(s.customTabs)
+        .slice(0, 40)
+        .filter(([, list]) => Array.isArray(list) && list.length > 0)
+        .map(([key, list]) => [
+          key.slice(0, 40),
+          list.slice(0, 30).map((t) =>
+            stripUndefined({
+              id: String(t.id || '').slice(0, 60),
+              label: String(t.label || '').trim().slice(0, 40),
+              tone: t.tone,
+              isProtected: t.isProtected ? true : undefined,
+              passwordSalt:
+                t.isProtected && typeof t.passwordSalt === 'string' && t.passwordSalt.trim()
+                  ? t.passwordSalt.trim().slice(0, 64)
+                  : undefined,
+              passwordHash:
+                t.isProtected && typeof t.passwordHash === 'string' && t.passwordHash.trim()
+                  ? t.passwordHash.trim().slice(0, 128)
+                  : undefined,
+              createdByUid:
+                t.isProtected && typeof t.createdByUid === 'string' && t.createdByUid.trim()
+                  ? t.createdByUid.trim().slice(0, 128)
+                  : undefined,
+            })
+          ),
+        ])
+    : [];
+
+  const uiStyle =
+    s.uiStyle === 'apple' || s.uiStyle === 'minimal' || s.uiStyle === 'soft' || s.uiStyle === 'google'
+      ? s.uiStyle
+      : 'google';
+  const uiScale = clampInt(s.uiScale, 70, 125, 90);
+  const textScale = clampInt(s.textScale, 80, 140, 100);
+  const driveFolderName = (s.driveFolderName || 'Agricultural Science 251 Uploads').slice(0, 120);
+  const maxDriveFileMb = clampInt(s.maxDriveFileMb, 5, 500, 150);
+  const glassOpacity = clampInt(s.glassOpacity, 40, 100, 62);
+  const glassBlur = clampInt(s.glassBlur, 0, 36, 22);
+  const glassBorderStrength = clampInt(s.glassBorderStrength, 0, 100, 100);
+  const ambientGlow = clampInt(s.ambientGlow, 0, 100, 72);
+  const cardRadius =
+    s.cardRadius === 'sharp' || s.cardRadius === 'pill' ? s.cardRadius : 'rounded';
+  const defaultNoticeView = s.defaultNoticeView === 'timeline' ? 'timeline' : 'list';
+  const recentlyViewedTitle = (s.recentlyViewedTitle || 'Recently Viewed').slice(0, 60);
+  const recentlyViewedPosition =
+    s.recentlyViewedPosition === 'top' || s.recentlyViewedPosition === 'bottom'
+      ? s.recentlyViewedPosition
+      : 'middle';
+  const trashRetentionDays = clampInt(s.trashRetentionDays, 1, 365, 30);
+  const storageLimitMb = clampInt(s.storageLimitMb, 100, 2000000, 15360);
+
+  const sanitizeIdList = (arr: string[] | undefined) => {
+    if (!Array.isArray(arr) || arr.length === 0) return undefined;
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const raw of arr) {
+      if (typeof raw !== 'string') continue;
+      const clean = raw.trim().slice(0, 60);
+      if (clean && !seen.has(clean)) {
+        seen.add(clean);
+        out.push(clean);
+        if (out.length >= 30) break;
+      }
+    }
+    return out.length > 0 ? out : undefined;
+  };
+  const homeFeatureOrder = sanitizeIdList(s.homeFeatureOrder);
+  const homePinnedFeatures = sanitizeIdList(s.homePinnedFeatures);
+
   return stripUndefined({
     currentSemesterId: safeSemId,
     seeded: Boolean(meta.seeded),
@@ -289,74 +364,119 @@ function sanitizeMeta(meta: HubMetaDoc): HubMetaDoc {
         ? Math.round(meta.version)
         : 3,
     updatedAt: new Date().toISOString(),
-    settings: {
+    settings: stripUndefined({
+      // 7 rules-required keys
       brandLine1: (s.brandLine1 || 'Agricultural').slice(0, 80),
       brandLine2: (s.brandLine2 || 'Science 251').slice(0, 80),
-      welcomeHeadingLine1: (s.welcomeHeadingLine1 || '').slice(0, 120),
-      welcomeHeadingLine2: (s.welcomeHeadingLine2 || '').slice(0, 120),
-      welcomeSubtitle: (s.welcomeSubtitle || '').slice(0, 300),
+      fontFamily: safeFont,
+      accentColor: safeAccent,
+      density: safeDensity,
+      avatarInitial: (s.avatarInitial || 'M').slice(0, 4),
+      quickTipText: (s.quickTipText || '').slice(0, 500),
+      // Optional keys (omitted when empty or equal to normalizeMetaDoc defaults)
+      brandSubtitle:
+        s.brandSubtitle !== undefined && s.brandSubtitle.trim() !== 'Academic Materials'
+          ? s.brandSubtitle.trim().slice(0, 80)
+          : undefined,
+      chatName: optStr(s.chatName, 80),
+      chatAvatarUrl: optStr(s.chatAvatarUrl, 200000),
+      welcomeHeadingLine1: optStr(s.welcomeHeadingLine1, 120),
+      welcomeHeadingLine2: optStr(s.welcomeHeadingLine2, 120),
+      welcomeSubtitle: optStr(s.welcomeSubtitle, 300),
+      showWelcomeBanner: s.showWelcomeBanner ? true : undefined,
+      showQuickAccess: s.showQuickAccess === false ? false : undefined,
+      showFeaturedResources: s.showFeaturedResources === false ? false : undefined,
+      allowStudentContributions: s.allowStudentContributions === false ? false : undefined,
+      allowStudentComments: s.allowStudentComments === false ? false : undefined,
+      footerText: optStr(s.footerText, 240),
+      logoUrl: optStr(s.logoUrl, 200000),
+      bannerImageUrl: optStr(s.bannerImageUrl, 1000),
+      themeMode: safeTheme !== 'light' ? safeTheme : undefined,
+      uiStyle: uiStyle !== 'google' ? uiStyle : undefined,
+      uiScale: uiScale !== 90 ? uiScale : undefined,
+      textScale: textScale !== 100 ? textScale : undefined,
+      driveFolderId: optStr(s.driveFolderId, 160),
+      driveFolderName:
+        driveFolderName !== 'Agricultural Science 251 Uploads' ? driveFolderName : undefined,
+      studentUploadEndpoint: optStr(s.studentUploadEndpoint, 500),
+      maxDriveFileMb: maxDriveFileMb !== 150 ? maxDriveFileMb : undefined,
+      glassOpacity: glassOpacity !== 62 ? glassOpacity : undefined,
+      glassBlur: glassBlur !== 22 ? glassBlur : undefined,
+      glassBorderStrength: glassBorderStrength !== 100 ? glassBorderStrength : undefined,
+      ambientGlow: ambientGlow !== 72 ? ambientGlow : undefined,
+      cardRadius: cardRadius !== 'rounded' ? cardRadius : undefined,
+      allowStudentDirectNotices: s.allowStudentDirectNotices === false ? false : undefined,
+      allowStudentTabEditing: s.allowStudentTabEditing ? true : undefined,
+      defaultNoticeView: defaultNoticeView !== 'list' ? defaultNoticeView : undefined,
+      showCourseCodeOnNotices: s.showCourseCodeOnNotices ? true : undefined,
+      showRecentlyViewed: s.showRecentlyViewed === false ? false : undefined,
+      recentlyViewedTitle:
+        recentlyViewedTitle !== 'Recently Viewed' ? recentlyViewedTitle : undefined,
+      recentlyViewedPosition:
+        recentlyViewedPosition !== 'middle' ? recentlyViewedPosition : undefined,
+      trashRetentionDays: trashRetentionDays !== 30 ? trashRetentionDays : undefined,
+      storageLimitMb: storageLimitMb !== 15360 ? storageLimitMb : undefined,
+      homeFeatureOrder,
+      homePinnedFeatures,
+      customTabs: customTabsEntries.length > 0 ? Object.fromEntries(customTabsEntries) : undefined,
+    }) as SiteSettings,
+  });
+}
+
+function normalizeMetaDoc(raw: HubMetaDoc | null): HubMetaDoc | null {
+  if (!raw) return null;
+  const s = (raw.settings || {}) as Partial<SiteSettings>;
+  return {
+    ...raw,
+    settings: {
+      brandLine1: s.brandLine1 ?? 'Agricultural',
+      brandLine2: s.brandLine2 ?? 'Science 251',
+      brandSubtitle: s.brandSubtitle !== undefined ? s.brandSubtitle : 'Academic Materials',
+      chatName: s.chatName ?? '',
+      chatAvatarUrl: s.chatAvatarUrl ?? '',
+      welcomeHeadingLine1: s.welcomeHeadingLine1 ?? '',
+      welcomeHeadingLine2: s.welcomeHeadingLine2 ?? '',
+      welcomeSubtitle: s.welcomeSubtitle ?? '',
       showWelcomeBanner: Boolean(s.showWelcomeBanner),
       showQuickAccess: s.showQuickAccess !== false,
       showFeaturedResources: s.showFeaturedResources !== false,
       allowStudentContributions: s.allowStudentContributions !== false,
       allowStudentComments: s.allowStudentComments !== false,
-      footerText: (s.footerText || '').slice(0, 240),
-      logoUrl: (s.logoUrl || '').slice(0, 1000),
-      bannerImageUrl: (s.bannerImageUrl || '').slice(0, 1000),
-      fontFamily: safeFont,
-      accentColor: safeAccent,
-      density: safeDensity,
-      themeMode: safeTheme,
-      uiStyle:
-        s.uiStyle === 'apple' || s.uiStyle === 'minimal' || s.uiStyle === 'soft' || s.uiStyle === 'google'
-          ? s.uiStyle
-          : 'google',
-      uiScale: clampInt(s.uiScale, 70, 125, 90),
-      textScale: clampInt(s.textScale, 80, 140, 100),
-      avatarInitial: (s.avatarInitial || 'M').slice(0, 4),
-      quickTipText: (s.quickTipText || '').slice(0, 500),
-      driveFolderId: (s.driveFolderId || '').slice(0, 160),
-      driveFolderName: (s.driveFolderName || 'Agricultural Science 251 Uploads').slice(0, 120),
-      studentUploadEndpoint: (s.studentUploadEndpoint || '').slice(0, 500),
-      maxDriveFileMb: clampInt(s.maxDriveFileMb, 5, 500, 150),
-      glassOpacity: clampInt(s.glassOpacity, 40, 100, 62),
-      glassBlur: clampInt(s.glassBlur, 0, 36, 22),
-      glassBorderStrength: clampInt(s.glassBorderStrength, 0, 100, 100),
-      ambientGlow: clampInt(s.ambientGlow, 0, 100, 72),
-      cardRadius:
-        s.cardRadius === 'sharp' || s.cardRadius === 'pill' ? s.cardRadius : 'rounded',
+      footerText: s.footerText ?? '',
+      logoUrl: s.logoUrl ?? '',
+      bannerImageUrl: s.bannerImageUrl ?? '',
+      fontFamily: s.fontFamily ?? 'system',
+      accentColor: s.accentColor ?? 'blue',
+      density: s.density === 'airy' ? 'airy' : 'compact',
+      themeMode: s.themeMode ?? 'light',
+      uiStyle: s.uiStyle ?? 'google',
+      uiScale: s.uiScale ?? 90,
+      textScale: s.textScale ?? 100,
+      avatarInitial: s.avatarInitial ?? 'M',
+      quickTipText: s.quickTipText ?? '',
+      driveFolderId: s.driveFolderId ?? '',
+      driveFolderName: s.driveFolderName ?? 'Agricultural Science 251 Uploads',
+      studentUploadEndpoint: s.studentUploadEndpoint ?? '',
+      maxDriveFileMb: s.maxDriveFileMb ?? 150,
+      glassOpacity: s.glassOpacity ?? 62,
+      glassBlur: s.glassBlur ?? 22,
+      glassBorderStrength: s.glassBorderStrength ?? 100,
+      ambientGlow: s.ambientGlow ?? 72,
+      cardRadius: s.cardRadius ?? 'rounded',
       allowStudentDirectNotices: s.allowStudentDirectNotices !== false,
       allowStudentTabEditing: Boolean(s.allowStudentTabEditing),
       defaultNoticeView: s.defaultNoticeView === 'timeline' ? 'timeline' : 'list',
       showCourseCodeOnNotices: Boolean(s.showCourseCodeOnNotices),
       showRecentlyViewed: s.showRecentlyViewed !== false,
-      recentlyViewedTitle: (s.recentlyViewedTitle || 'Recently Viewed').slice(0, 60),
-      recentlyViewedPosition:
-        s.recentlyViewedPosition === 'top' || s.recentlyViewedPosition === 'bottom'
-          ? s.recentlyViewedPosition
-          : 'middle',
-      trashRetentionDays: clampInt(s.trashRetentionDays, 1, 365, 30),
-      storageLimitMb: clampInt(s.storageLimitMb, 100, 2000000, 15360),
-      customTabs: s.customTabs
-        ? Object.fromEntries(
-            Object.entries(s.customTabs)
-              .slice(0, 40)
-              .map(([key, list]) => [
-                key.slice(0, 40),
-                Array.isArray(list)
-                  ? list.slice(0, 30).map((t) =>
-                      stripUndefined({
-                        id: String(t.id || '').slice(0, 60),
-                        label: String(t.label || '').trim().slice(0, 40),
-                        tone: t.tone,
-                      })
-                    )
-                  : [],
-              ])
-          )
-        : undefined,
+      recentlyViewedTitle: s.recentlyViewedTitle ?? 'Recently Viewed',
+      recentlyViewedPosition: s.recentlyViewedPosition ?? 'middle',
+      trashRetentionDays: s.trashRetentionDays ?? 30,
+      storageLimitMb: s.storageLimitMb ?? 15360,
+      homeFeatureOrder: Array.isArray(s.homeFeatureOrder) ? s.homeFeatureOrder : undefined,
+      homePinnedFeatures: Array.isArray(s.homePinnedFeatures) ? s.homePinnedFeatures : undefined,
+      customTabs: s.customTabs,
     },
-  });
+  };
 }
 
 export async function checkIsUserAdmin(user: User | null): Promise<boolean> {
@@ -387,7 +507,7 @@ export function subscribePublicHub(handlers: {
   unsubs.push(
     onSnapshot(
       doc(db, 'meta', 'hub'),
-      (snap) => handlers.onMeta(snap.exists() ? (snap.data() as HubMetaDoc) : null),
+      (snap) => handlers.onMeta(normalizeMetaDoc(snap.exists() ? (snap.data() as HubMetaDoc) : null)),
       (err) => handleFirestoreError(err, OperationType.GET, 'meta/hub')
     )
   );
@@ -485,10 +605,20 @@ export function subscribeReviews(
   );
 }
 
-/** Single real-time listener for all community sections (notes, suggestions, questions, recordings, docbox, photos). */
-export function subscribeHubItems(onData: (items: HubItem[]) => void): Unsubscribe {
+/** Single real-time listener for all community sections (event photos included ONLY when verified user is signed in). */
+export function subscribeHubItems(
+  isVerified: boolean,
+  onData: (items: HubItem[]) => void
+): Unsubscribe {
+  const q = isVerified
+    ? query(collection(db, 'hubItems'), limit(250))
+    : query(
+        collection(db, 'hubItems'),
+        where('kind', 'in', ['note', 'suggestion', 'question', 'recording', 'docbox', 'teacher']),
+        limit(250)
+      );
   return onSnapshot(
-    query(collection(db, 'hubItems'), limit(250)),
+    q,
     (snap) => {
       const items = snap.docs
         .map((d) => d.data() as HubItem)
@@ -779,19 +909,79 @@ export function subscribeChatTyping(onData: (items: ChatTyping[]) => void): Unsu
 
 export async function createChatMessageDoc(msg: ChatMessage): Promise<void> {
   try {
+    const safeAttachment = msg.attachment
+      ? stripUndefined({
+          title: msg.attachment.title.trim().slice(0, 200) || 'Attachment',
+          fileType: msg.attachment.fileType,
+          sizeLabel: (msg.attachment.sizeLabel || 'File').trim().slice(0, 40),
+          url: (msg.attachment.url || '').trim().slice(0, 1000),
+          downloadUrl: msg.attachment.downloadUrl
+            ? msg.attachment.downloadUrl.trim().slice(0, 1000)
+            : undefined,
+          driveFileId: msg.attachment.driveFileId
+            ? msg.attachment.driveFileId.trim().slice(0, 160)
+            : undefined,
+          storageAccountEmail: msg.attachment.storageAccountEmail
+            ? msg.attachment.storageAccountEmail.trim().slice(0, 160)
+            : undefined,
+          fileName: msg.attachment.fileName
+            ? msg.attachment.fileName.trim().slice(0, 200)
+            : undefined,
+          folderName: msg.attachment.folderName
+            ? msg.attachment.folderName.trim().slice(0, 120)
+            : undefined,
+          dataContent: sanitizeInlineContent(msg.attachment.dataContent),
+          mimeType: msg.attachment.mimeType ? msg.attachment.mimeType.slice(0, 120) : undefined,
+          storageProvider: msg.attachment.storageProvider || undefined,
+        })
+      : undefined;
+
+    const safePoll = msg.poll
+      ? stripUndefined({
+          question: msg.poll.question.trim().slice(0, 240),
+          options: msg.poll.options
+            .map((o) => o.trim().slice(0, 100))
+            .filter(Boolean)
+            .slice(0, 6),
+          allowMultiple: Boolean(msg.poll.allowMultiple),
+          votes: msg.poll.votes || {},
+        })
+      : undefined;
+
     await setDoc(
       doc(db, 'chatMessages', msg.id),
       stripUndefined({
         ...msg,
-        text: msg.text.trim().slice(0, 2000),
+        text: (msg.text.trim() || msg.poll?.question || msg.attachment?.title || 'Message').slice(0, 2000),
         senderName: msg.senderName.trim().slice(0, 80) || 'Student',
         senderEmail: msg.senderEmail ? msg.senderEmail.trim().slice(0, 160) : undefined,
         replyToText: msg.replyToText ? msg.replyToText.trim().slice(0, 200) : undefined,
         replyToSender: msg.replyToSender ? msg.replyToSender.trim().slice(0, 80) : undefined,
+        forwardedFrom: msg.forwardedFrom ? msg.forwardedFrom.trim().slice(0, 80) : undefined,
+        pinnedAt: msg.pinnedAt ? msg.pinnedAt.slice(0, 64) : undefined,
+        pinnedBy: msg.pinnedBy ? msg.pinnedBy.trim().slice(0, 80) : undefined,
+        pinnedByRole:
+          msg.pinnedByRole === 'admin' || msg.pinnedByRole === 'student'
+            ? msg.pinnedByRole
+            : undefined,
+        editedAt: msg.editedAt ? msg.editedAt.slice(0, 64) : undefined,
+        attachment: safeAttachment,
+        poll: safePoll && safePoll.options.length >= 2 ? safePoll : undefined,
       })
     );
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `chatMessages/${msg.id}`);
+  }
+}
+
+export async function updateChatMessageTextDoc(id: string, text: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'chatMessages', id), {
+      text: text.trim().slice(0, 2000),
+      editedAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `chatMessages/${id}`);
   }
 }
 
@@ -806,12 +996,49 @@ export async function updateChatReactionsDoc(
   }
 }
 
-export async function updateChatPinDoc(id: string, pinned: boolean): Promise<void> {
+export async function updateChatPollDoc(
+  id: string,
+  poll: NonNullable<ChatMessage['poll']>
+): Promise<void> {
   try {
-    await updateDoc(doc(db, 'chatMessages', id), { pinned });
+    await updateDoc(doc(db, 'chatMessages', id), { poll });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `chatMessages/${id}`);
   }
+}
+
+export async function updateChatPinDoc(
+  id: string,
+  pinned: boolean,
+  pinnedBy?: string,
+  pinnedByRole?: 'admin' | 'student'
+): Promise<void> {
+  try {
+    await updateDoc(
+      doc(db, 'chatMessages', id),
+      pinned
+        ? {
+            pinned: true,
+            pinnedAt: new Date().toISOString(),
+            pinnedBy: (pinnedBy || 'Admin').trim().slice(0, 80),
+            pinnedByRole: pinnedByRole === 'admin' ? 'admin' : 'student',
+          }
+        : {
+            pinned: false,
+          }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `chatMessages/${id}`);
+  }
+}
+
+export async function unpinAllChatMessagesDocs(pinnedIds: string[]): Promise<void> {
+  if (pinnedIds.length === 0) return;
+  const batch = writeBatch(db);
+  for (const id of pinnedIds.slice(0, 200)) {
+    batch.update(doc(db, 'chatMessages', id), { pinned: false });
+  }
+  await batch.commit();
 }
 
 export async function deleteChatMessageDoc(id: string): Promise<void> {
@@ -1037,31 +1264,75 @@ export async function upsertPushDeviceDoc(device: PushDevice): Promise<void> {
   }
 }
 
-// --- Per-User Preferences (Recently Viewed sync) ---
-export async function loadUserRecentlyViewed(uid: string): Promise<RecentlyViewedItem[] | null> {
+// --- Per-User Preferences (Recently Viewed + Personal Home Pins sync) ---
+export interface UserPrefsData {
+  recentlyViewed?: RecentlyViewedItem[];
+  pinnedHomeFeatures?: string[];
+}
+
+export async function loadUserPrefs(uid: string): Promise<UserPrefsData | null> {
   try {
     const snap = await getDoc(doc(db, 'userPrefs', uid));
     if (!snap.exists()) return null;
-    const data = snap.data() as { recentlyViewed?: RecentlyViewedItem[] };
-    return Array.isArray(data.recentlyViewed) ? data.recentlyViewed : null;
+    const data = snap.data() as UserPrefsData;
+    return {
+      recentlyViewed: Array.isArray(data.recentlyViewed) ? data.recentlyViewed : undefined,
+      pinnedHomeFeatures: Array.isArray(data.pinnedHomeFeatures) ? data.pinnedHomeFeatures : undefined,
+    };
   } catch {
     return null;
   }
 }
 
-export async function saveUserRecentlyViewed(
+export async function saveUserPrefs(
   uid: string,
-  items: RecentlyViewedItem[]
+  prefs: { recentlyViewed: RecentlyViewedItem[]; pinnedHomeFeatures?: string[] }
 ): Promise<void> {
   try {
-    await setDoc(doc(db, 'userPrefs', uid), {
-      uid,
-      recentlyViewed: items.slice(0, 24),
-      updatedAt: new Date().toISOString(),
-    });
+    await setDoc(
+      doc(db, 'userPrefs', uid),
+      stripUndefined({
+        uid,
+        recentlyViewed: prefs.recentlyViewed.slice(0, 24),
+        pinnedHomeFeatures: Array.isArray(prefs.pinnedHomeFeatures)
+          ? prefs.pinnedHomeFeatures
+              .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+              .map((id) => id.trim().slice(0, 60))
+              .slice(0, 30)
+          : undefined,
+        updatedAt: new Date().toISOString(),
+      })
+    );
   } catch {
     // Non-fatal
   }
+}
+
+export async function upsertCoursesBatch(courses: Course[]): Promise<void> {
+  if (courses.length === 0) return;
+  const batch = writeBatch(db);
+  for (const c of courses.slice(0, 200)) {
+    batch.set(doc(db, 'courses', c.id), stripUndefined(c));
+  }
+  await batch.commit();
+}
+
+export async function upsertSemestersBatch(semesters: Semester[]): Promise<void> {
+  if (semesters.length === 0) return;
+  const batch = writeBatch(db);
+  for (const s of semesters.slice(0, 100)) {
+    batch.set(doc(db, 'semesters', s.id), stripUndefined(s));
+  }
+  await batch.commit();
+}
+
+export async function upsertNoticesBatch(notices: Notice[]): Promise<void> {
+  if (notices.length === 0) return;
+  const batch = writeBatch(db);
+  for (const n of notices.slice(0, 200)) {
+    batch.set(doc(db, 'notices', n.id), sanitizeNotice(n));
+  }
+  await batch.commit();
 }
 
 // --- Live Online Presence (for Activity Log "Currently Online Persons") ---
